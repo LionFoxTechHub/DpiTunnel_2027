@@ -1,0 +1,7 @@
+Hev Socks5 Tunnel
+Version: 2.19.3
+Upstream commit: c5584fe
+Source: https://github.com/heiher/hev-socks5-tunnel
+Source release SHA-256: 8aaa33b344cab03a5cfc3675b9aaae55c6ee6088d78678ad1fbb44855b5ba570
+Android build: NDK 30.0.16248370, APP_PLATFORM=android-24, ABIs armeabi-v7a/arm64-v8a/x86_64
+License texts for Hev, Hev core, Hev task system, lwIP, and yaml are included beside this notice.

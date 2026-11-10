@@ -1,13 +1,28 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -24,16 +39,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.HttpConnectFlowStage
 import com.example.model.VpnState
 import com.example.model.VpnStatus
-import com.example.ui.theme.*
+import com.example.ui.theme.CyanNeon
+import com.example.ui.theme.CyberCardElevated
+import com.example.ui.theme.CyberDarkBg
+import com.example.ui.theme.NeonAmber
+import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.NeonRed
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 
 @Composable
 fun HeroDial(
@@ -192,10 +215,10 @@ fun HeroDial(
                     Text(
                         text = when (vpnState.status) {
                             VpnStatus.CONNECTED -> "CONNECTED"
-                            VpnStatus.CONNECTING -> "RESOLVING..."
-                            VpnStatus.TUNNELING -> "OBFUSCATING"
+                            VpnStatus.CONNECTING, VpnStatus.TUNNELING -> vpnState.stage.label.uppercase()
                             VpnStatus.STOPPING -> "DISCONNECTING"
-                            VpnStatus.DISCONNECTED -> "START VPN"
+                            VpnStatus.DISCONNECTED ->
+                                if (vpnState.stage == com.example.model.VpnStage.FAILED) "FAILED" else "START VPN"
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -230,6 +253,41 @@ fun HeroDial(
                     text = "• IP: ${vpnState.currentVirtualIp}",
                     fontSize = 12.sp,
                     color = TextSecondary
+                )
+            }
+            vpnState.httpConnectFlows.filter { it.destination != null }.takeLast(3).asReversed()
+                .forEach { flow ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = buildString {
+                        append("Latest TCP flow: ")
+                        append(flow.destination ?: "SOCKS5 negotiation")
+                        append(" · ")
+                        append(
+                            when (flow.stage) {
+                                HttpConnectFlowStage.SOCKS5_NEGOTIATION_STARTED -> "SOCKS5 negotiating"
+                                HttpConnectFlowStage.SOCKS5_CONNECT_PARSED -> "destination parsed"
+                                HttpConnectFlowStage.HTTP_CONNECT_SENT -> "HTTP CONNECT sent"
+                                HttpConnectFlowStage.HTTP_RESPONSE_RECEIVED -> "proxy response received"
+                                HttpConnectFlowStage.ACCEPTED -> "HTTP CONNECT accepted"
+                                HttpConnectFlowStage.REJECTED -> "HTTP CONNECT rejected"
+                                HttpConnectFlowStage.BIDIRECTIONAL_DATA -> "bidirectional data observed"
+                                HttpConnectFlowStage.CLOSED -> when {
+                                    flow.bidirectionalDataObserved -> "bidirectional data observed · closed"
+                                    flow.accepted == true -> "HTTP CONNECT accepted · closed"
+                                    else -> "closed"
+                                }
+                                HttpConnectFlowStage.FAILED -> "failed"
+                            }
+                        )
+                        flow.httpStatusCode?.let { append(" ($it)") }
+                    },
+                    fontSize = 11.sp,
+                    color = when (flow.stage) {
+                        HttpConnectFlowStage.REJECTED, HttpConnectFlowStage.FAILED -> NeonRed
+                        HttpConnectFlowStage.BIDIRECTIONAL_DATA, HttpConnectFlowStage.ACCEPTED -> NeonEmerald
+                        else -> TextSecondary
+                    }
                 )
             }
         } else {

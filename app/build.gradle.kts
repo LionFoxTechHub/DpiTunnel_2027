@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.zip.ZipFile
 
 plugins {
   alias(libs.plugins.android.application)
@@ -11,6 +12,7 @@ plugins {
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
+  ndkVersion = "30.0.16248370"
 
   defaultConfig {
     applicationId = "com.lionfoxtech.DpiTunnel"
@@ -20,6 +22,24 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    ndk {
+      abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
+    }
+    externalNativeBuild {
+      ndkBuild {
+        arguments += listOf(
+          "NDK_APPLICATION_MK=${file("src/main/cpp/hev-socks5-tunnel-2.19.3/Application.mk").absolutePath}",
+          "APP_PLATFORM=android-24"
+        )
+      }
+    }
+  }
+
+  externalNativeBuild {
+    ndkBuild {
+      path = file("src/main/cpp/hev-socks5-tunnel-2.19.3/Android.mk")
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -67,6 +87,55 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+val packagedDebugApk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+val verifyDebugHevNativeLibraries = tasks.register("verifyDebugHevNativeLibraries") {
+  dependsOn("packageDebug")
+  inputs.file(packagedDebugApk)
+  doLast {
+    val apk = inputs.files.singleFile
+    check(apk.isFile) { "Debug APK was not produced: $apk" }
+    val expectedMachines = mapOf(
+      "armeabi-v7a" to 40,
+      "arm64-v8a" to 183,
+      "x86_64" to 62
+    )
+    ZipFile(apk).use { archive ->
+      expectedMachines.forEach { (abi, expectedMachine) ->
+        val entry = archive.getEntry("lib/$abi/libhev-socks5-tunnel.so")
+          ?: error("Debug APK is missing lib/$abi/libhev-socks5-tunnel.so")
+        check(entry.size > 0L) { "HEV library is empty for ABI $abi" }
+        val header = ByteArray(20)
+        val read = archive.getInputStream(entry).use { input ->
+          var offset = 0
+          while (offset < header.size) {
+            val count = input.read(header, offset, header.size - offset)
+            if (count < 0) break
+            offset += count
+          }
+          offset
+        }
+        check(
+          read == header.size &&
+            header[0] == 0x7f.toByte() &&
+            header[1] == 'E'.code.toByte() &&
+            header[2] == 'L'.code.toByte() &&
+            header[3] == 'F'.code.toByte()
+        ) { "HEV library is not a valid ELF file for ABI $abi" }
+        val machine = (header[18].toInt() and 0xff) or ((header[19].toInt() and 0xff) shl 8)
+        check(machine == expectedMachine) {
+          "HEV library ABI mismatch for $abi: ELF machine $machine, expected $expectedMachine"
+        }
+      }
+    }
+  }
+}
+
+tasks.configureEach {
+  if (name == "assembleDebug") {
+    finalizedBy(verifyDebugHevNativeLibraries)
   }
 }
 

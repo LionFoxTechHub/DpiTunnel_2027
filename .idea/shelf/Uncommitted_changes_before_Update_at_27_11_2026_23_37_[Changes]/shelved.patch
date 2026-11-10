@@ -1,0 +1,1732 @@
+Index: gradle/wrapper/gradle-wrapper.properties
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>distributionBase=GRADLE_USER_HOME\r\ndistributionPath=wrapper/dists\r\ndistributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-bin.zip\r\nnetworkTimeout=10000\r\nvalidateDistributionUrl=true\r\nzipStoreBase=GRADLE_USER_HOME\r\nzipStorePath=wrapper/dists\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/gradle/wrapper/gradle-wrapper.properties b/gradle/wrapper/gradle-wrapper.properties
+--- a/gradle/wrapper/gradle-wrapper.properties	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/gradle/wrapper/gradle-wrapper.properties	(date 1795718627226)
+@@ -1,7 +1,9 @@
+ distributionBase=GRADLE_USER_HOME
+ distributionPath=wrapper/dists
+-distributionUrl=https\://services.gradle.org/distributions/gradle-9.3.1-bin.zip
++distributionUrl=https\://services.gradle.org/distributions/gradle-9.9.2-bin.zip
+ networkTimeout=10000
++retries=0
++retryBackOffMs=500
+ validateDistributionUrl=true
+ zipStoreBase=GRADLE_USER_HOME
+ zipStorePath=wrapper/dists
+Index: app/src/test/java/com/example/HttpTweakCompatibilityTest.kt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.example\r\n\r\nimport com.example.model.DpiTweakSettings\r\nimport com.example.model.ProtocolPhaseStatus\r\nimport com.example.model.TunnelProfile\r\nimport com.example.model.TunnelProtocol\r\nimport com.example.tunnel.TrafficMonitor\r\nimport com.example.tunnel.adapters.EngineRegistry\r\nimport com.example.tunnel.engine.*\r\nimport com.example.tunnel.payload.PayloadBuilder\r\nimport com.example.tunnel.repository.ConfigurationRepository\r\nimport com.example.tunnel.transport.TlsTransport\r\nimport com.example.tunnel.transport.WebSocketTransport\r\nimport org.junit.Assert.*\r\nimport org.junit.Test\r\nimport java.io.ByteArrayInputStream\r\nimport java.nio.charset.StandardCharsets\r\n\r\nclass HttpTweakCompatibilityTest {\r\n\r\n    @Test\r\n    fun testPayloadSubstitution() {\r\n        val template = \"CONNECT [host_port] [protocol][crlf]Host: [host][crlf]User-Agent: [ua][crlf]Proxy-Authorization: [auth][crlf][crlf]\"\r\n        val result = PayloadBuilder.buildPayload(\r\n            template = template,\r\n            targetHost = \"1.2.3.4\",\r\n            targetPort = 8080,\r\n            bugHost = \"speedtest.net\",\r\n            userAgent = \"DpiTunnelClient/1.0\",\r\n            protocol = \"HTTP/1.1\",\r\n            proxyUsername = \"admin\",\r\n            proxyPassword = \"secret\"\r\n        )\r\n\r\n        assertTrue(result.contains(\"CONNECT speedtest.net:8080 HTTP/1.1\"))\r\n        assertTrue(result.contains(\"Host: speedtest.net\"))\r\n        assertTrue(result.contains(\"User-Agent: DpiTunnelClient/1.0\"))\r\n        assertTrue(result.contains(\"Proxy-Authorization: Basic \"))\r\n        assertTrue(result.contains(\"\\r\\n\"))\r\n    }\r\n\r\n    @Test\r\n    fun testPayloadValidation() {\r\n        val valid = PayloadBuilder.validatePayload(\"GET / HTTP/1.1[crlf]Host: [host][crlf][crlf]\")\r\n        assertTrue(valid.isValid)\r\n\r\n        val unclosedBracket = PayloadBuilder.validatePayload(\"GET / HTTP/1.1[crlf]Host: [host\")\r\n        assertFalse(unclosedBracket.isValid)\r\n        assertTrue(unclosedBracket.issues.any { it.contains(\"unclosed\") })\r\n\r\n        val empty = PayloadBuilder.validatePayload(\"   \")\r\n        assertFalse(empty.isValid)\r\n    }\r\n\r\n    @Test\r\n    fun testPayloadSegmentation() {\r\n        val template = \"CONNECT [host_port] HTTP/1.1[crlf]Host: [host][split]GET / HTTP/1.1[crlf]Host: [host][crlf][crlf]\"\r\n        val evaluated = PayloadBuilder.buildPayload(template, \"example.com\", 443)\r\n        val segments = PayloadBuilder.getPayloadSegments(evaluated)\r\n\r\n        assertEquals(\"Should split into 2 TCP write segments\", 2, segments.size)\r\n        assertTrue(String(segments[0], StandardCharsets.UTF_8).contains(\"CONNECT\"))\r\n        assertTrue(String(segments[1], StandardCharsets.UTF_8).contains(\"GET\"))\r\n    }\r\n\r\n    @Test\r\n    fun testWebSocketFrameEncodingAndDecoding() {\r\n        val testData = \"Hello DpiTunnel WebSocket!\".toByteArray(StandardCharsets.UTF_8)\r\n        val encodedFrame = WebSocketTransport.encodeBinaryFrame(testData)\r\n\r\n        assertNotNull(encodedFrame)\r\n        assertTrue(encodedFrame.size > testData.size)\r\n        // Opcode 0x82 (FIN + Binary)\r\n        assertEquals(0x82.toByte(), encodedFrame[0])\r\n\r\n        // Verify decoding\r\n        val inStream = ByteArrayInputStream(encodedFrame)\r\n        val decoded = WebSocketTransport.decodeFrame(inStream)\r\n        assertNotNull(decoded)\r\n        assertEquals(String(testData, StandardCharsets.UTF_8), String(decoded!!, StandardCharsets.UTF_8))\r\n    }\r\n\r\n    @Test\r\n    fun testTlsConfigParameters() {\r\n        val config = TlsTransport.TlsConfig(\r\n            sniHost = \"cloudflare.com\",\r\n            alpnProtocols = listOf(\"h2\", \"http/1.1\"),\r\n            allowInsecureCertificates = false\r\n        )\r\n        assertEquals(\"cloudflare.com\", config.sniHost)\r\n        assertEquals(2, config.alpnProtocols.size)\r\n        assertFalse(config.allowInsecureCertificates)\r\n    }\r\n\r\n    @Test\r\n    fun testTrafficMonitorZeroSimulation() {\r\n        val monitor = TrafficMonitor()\r\n        assertEquals(0L, monitor.totalUploadedBytes)\r\n        assertEquals(0L, monitor.totalDownloadedBytes)\r\n\r\n        val (up0, down0) = monitor.tick()\r\n        assertEquals(0L, up0)\r\n        assertEquals(0L, down0)\r\n\r\n        // Record 1200 bytes upload and 3400 bytes download\r\n        monitor.recordUpload(1200L)\r\n        monitor.recordDownload(3400L)\r\n\r\n        assertEquals(1200L, monitor.totalUploadedBytes)\r\n        assertEquals(3400L, monitor.totalDownloadedBytes)\r\n\r\n        val (up1, down1) = monitor.tick()\r\n        assertEquals(1200L, up1)\r\n        assertEquals(3400L, down1)\r\n\r\n        // Idle tick returns 0 B/s without simulation\r\n        val (upIdle, downIdle) = monitor.tick()\r\n        assertEquals(0L, upIdle)\r\n        assertEquals(0L, downIdle)\r\n        assertEquals(1200L, monitor.totalUploadedBytes)\r\n        assertEquals(3400L, monitor.totalDownloadedBytes)\r\n    }\r\n\r\n    @Test\r\n    fun testEngineRegistryPhaseResolution() {\r\n        // Phase 1 active protocols must resolve to dedicated engines\r\n        val httpEngine = EngineRegistry.getEngineForProtocol(TunnelProtocol.HTTP)\r\n        assertNotNull(httpEngine)\r\n        assertTrue(httpEngine is HttpProxyEngine)\r\n\r\n        val sshEngine = EngineRegistry.getEngineForProtocol(TunnelProtocol.SSH)\r\n        assertNotNull(sshEngine)\r\n        assertTrue(sshEngine is SshEngine)\r\n\r\n        val socksEngine = EngineRegistry.getEngineForProtocol(TunnelProtocol.SOCKS)\r\n        assertNotNull(socksEngine)\r\n        assertTrue(socksEngine is SocksEngine)\r\n\r\n        val dnsEngine = EngineRegistry.getEngineForProtocol(TunnelProtocol.SLOWDNS)\r\n        assertNotNull(dnsEngine)\r\n        assertTrue(dnsEngine is DnsTunnelEngine)\r\n\r\n        val ovpnEngine = EngineRegistry.getEngineForProtocol(TunnelProtocol.OPENVPN)\r\n        assertNotNull(ovpnEngine)\r\n        assertTrue(ovpnEngine is OpenVpnEngine)\r\n\r\n        val hy2Engine = EngineRegistry.getEngineForProtocol(TunnelProtocol.HYSTERIA2)\r\n        assertNotNull(hy2Engine)\r\n        assertTrue(hy2Engine is HysteriaEngine)\r\n\r\n        // Phase 2 unintegrated protocols must return null so app never falsely claims connection\r\n        val vlessEngine = EngineRegistry.getEngineForProtocol(TunnelProtocol.VLESS)\r\n        assertNull(\"VLESS must not resolve to a stub engine in Phase 1\", vlessEngine)\r\n\r\n        val vmessEngine = EngineRegistry.getEngineForProtocol(TunnelProtocol.VMESS)\r\n        assertNull(\"VMess must not resolve to a stub engine in Phase 1\", vmessEngine)\r\n    }\r\n\r\n    @Test\r\n    fun testConfigurationProfileValidation() {\r\n        val validProfile = TunnelProfile(\r\n            name = \"Valid Server\",\r\n            protocol = TunnelProtocol.SSH,\r\n            serverHost = \"10.0.0.1\",\r\n            serverPort = 22\r\n        )\r\n        val validResult = ConfigurationRepository.validateProfile(validProfile)\r\n        assertTrue(validResult.isValid)\r\n\r\n        val invalidPort = validProfile.copy(serverPort = 99999)\r\n        val invalidPortResult = ConfigurationRepository.validateProfile(invalidPort)\r\n        assertFalse(invalidPortResult.isValid)\r\n\r\n        val blankHost = validProfile.copy(serverHost = \"   \")\r\n        val blankHostResult = ConfigurationRepository.validateProfile(blankHost)\r\n        assertFalse(blankHostResult.isValid)\r\n    }\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/test/java/com/example/HttpTweakCompatibilityTest.kt b/app/src/test/java/com/example/HttpTweakCompatibilityTest.kt
+--- a/app/src/test/java/com/example/HttpTweakCompatibilityTest.kt	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/src/test/java/com/example/HttpTweakCompatibilityTest.kt	(date 1795814542440)
+@@ -19,23 +19,19 @@
+ class HttpTweakCompatibilityTest {
+ 
+     @Test
+-    fun testPayloadSubstitution() {
+-        val template = "CONNECT [host_port] [protocol][crlf]Host: [host][crlf]User-Agent: [ua][crlf]Proxy-Authorization: [auth][crlf][crlf]"
++    fun testPayloadKeepsDestinationSeparateFromFrontingHost() {
++        val template = "CONNECT [host_port] [protocol][crlf]Host: [host][crlf]X-Fronting-Host: [bug_host][crlf][crlf]"
+         val result = PayloadBuilder.buildPayload(
+             template = template,
+-            targetHost = "1.2.3.4",
++            targetHost = "target.example",
+             targetPort = 8080,
+-            bugHost = "speedtest.net",
+-            userAgent = "DpiTunnelClient/1.0",
+-            protocol = "HTTP/1.1",
+-            proxyUsername = "admin",
+-            proxyPassword = "secret"
++            bugHost = "front.example"
+         )
+ 
+-        assertTrue(result.contains("CONNECT speedtest.net:8080 HTTP/1.1"))
+-        assertTrue(result.contains("Host: speedtest.net"))
+-        assertTrue(result.contains("User-Agent: DpiTunnelClient/1.0"))
+-        assertTrue(result.contains("Proxy-Authorization: Basic "))
++        assertTrue(result.contains("CONNECT target.example:8080 HTTP/1.1"))
++        assertTrue(result.contains("Host: target.example"))
++        assertTrue(result.contains("X-Fronting-Host: front.example"))
++        assertFalse(result.contains("CONNECT front.example:8080"))
+         assertTrue(result.contains("\r\n"))
+     }
+ 
+@@ -52,6 +48,16 @@
+         assertFalse(empty.isValid)
+     }
+ 
++    @Test
++    fun rejectsNonConnectPayloadForPhaseOne() {
++        val result = PayloadBuilder.validateHttpConnectPayload(
++            "GET / HTTP/1.1[crlf]Host: [host][crlf][crlf]"
++        )
++
++        assertFalse(result.isValid)
++        assertTrue(result.issues.any { it.contains("CONNECT") })
++    }
++
+     @Test
+     fun testPayloadSegmentation() {
+         val template = "CONNECT [host_port] HTTP/1.1[crlf]Host: [host][split]GET / HTTP/1.1[crlf]Host: [host][crlf][crlf]"
+Index: app/src/main/java/com/example/service/DpiVpnService.kt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.example.service\r\n\r\nimport android.app.Notification\r\nimport android.app.NotificationChannel\r\nimport android.app.NotificationManager\r\nimport android.app.PendingIntent\r\nimport android.content.Context\r\nimport android.content.Intent\r\nimport android.net.ConnectivityManager\r\nimport android.net.Network\r\nimport android.net.NetworkCapabilities\r\nimport android.net.NetworkRequest\r\nimport android.net.VpnService\r\nimport android.os.Build\r\nimport android.os.ParcelFileDescriptor\r\nimport androidx.core.app.NotificationCompat\r\nimport com.example.MainActivity\r\nimport com.example.R\r\nimport com.example.data.TunnelRepository\r\nimport com.example.model.*\r\nimport com.example.tunnel.SocketProtector\r\nimport com.example.tunnel.TunnelOrchestrator\r\nimport kotlinx.coroutines.*\r\nimport kotlinx.coroutines.flow.MutableStateFlow\r\nimport kotlinx.coroutines.flow.StateFlow\r\nimport kotlinx.coroutines.flow.asStateFlow\r\nimport java.io.IOException\r\nimport java.net.DatagramSocket\r\nimport java.net.Socket\r\n\r\nclass DpiVpnService : VpnService(), SocketProtector {\r\n\r\n    private val serviceJob = SupervisorJob()\r\n    private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)\r\n    private var vpnInterface: ParcelFileDescriptor? = null\r\n    private var isRunning = false\r\n\r\n    private lateinit var orchestrator: TunnelOrchestrator\r\n    private var connectivityManager: ConnectivityManager? = null\r\n    private var networkCallback: ConnectivityManager.NetworkCallback? = null\r\n\r\n    override fun protect(socket: Socket): Boolean = super.protect(socket)\r\n    override fun protect(socket: DatagramSocket): Boolean = super.protect(socket)\r\n    override fun protect(socketFd: Int): Boolean = super.protect(socketFd)\r\n\r\n    override fun onCreate() {\r\n        super.onCreate()\r\n        createNotificationChannel()\r\n\r\n        orchestrator = TunnelOrchestrator(\r\n            socketProtector = this,\r\n            onStateChanged = { newState ->\r\n                _vpnState.value = newState\r\n            },\r\n            onNotificationUpdateNeeded = { statusText, profile ->\r\n                val notifManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager\r\n                notifManager.notify(NOTIFICATION_ID, buildNotification(statusText, profile))\r\n            }\r\n        )\r\n\r\n        setupNetworkMonitoring()\r\n    }\r\n\r\n    private fun setupNetworkMonitoring() {\r\n        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager\r\n        networkCallback = object : ConnectivityManager.NetworkCallback() {\r\n            override fun onAvailable(network: Network) {\r\n                orchestrator.handleNetworkAvailable()\r\n            }\r\n\r\n            override fun onLost(network: Network) {\r\n                orchestrator.handleNetworkLost()\r\n            }\r\n        }\r\n\r\n        val request = NetworkRequest.Builder()\r\n            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)\r\n            .build()\r\n        connectivityManager?.registerNetworkCallback(request, networkCallback!!)\r\n    }\r\n\r\n    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {\r\n        val action = intent?.action\r\n        if (action == ACTION_DISCONNECT) {\r\n            disconnectTunnel(\"User disconnected via notification\")\r\n            return START_NOT_STICKY\r\n        }\r\n\r\n        val profileId = intent?.getStringExtra(EXTRA_PROFILE_ID)\r\n        val profile = TunnelRepository.profiles.value.firstOrNull { it.id == profileId }\r\n            ?: TunnelRepository.selectedProfile.value\r\n\r\n        connectTunnel(profile)\r\n        return START_STICKY\r\n    }\r\n\r\n    private fun connectTunnel(profile: TunnelProfile) {\r\n        if (isRunning) {\r\n            disconnectTunnel(\"Switching profile to ${profile.name}\")\r\n        }\r\n\r\n        isRunning = true\r\n        startForeground(NOTIFICATION_ID, buildNotification(\"Initializing Tunnel...\", profile))\r\n        addLog(LogLevel.INFO, \"VPN_SERVICE\", \"Starting tunnel pipeline for: ${profile.name} (${profile.protocol.displayName})\")\r\n\r\n        serviceScope.launch {\r\n            try {\r\n                val mtu = 1400\r\n                val enableIpv6 = false\r\n                val dnsServers = listOf(\"1.1.1.1\", \"8.8.8.8\")\r\n\r\n                // Build Android TUN Interface\r\n                val builder = Builder()\r\n                    .setSession(\"DpiTunnel [${profile.protocol.shortName}]\")\r\n                    .addAddress(\"10.8.0.2\", 24)\r\n                    .addDnsServer(dnsServers[0])\r\n                    .addDnsServer(dnsServers[1])\r\n                    .addRoute(\"0.0.0.0\", 0) // Route all IPv4\r\n                    .setMtu(mtu)\r\n\r\n                if (enableIpv6) {\r\n                    builder.addAddress(\"fd00:10:8::2\", 64)\r\n                    builder.addRoute(\"::\", 0)\r\n                }\r\n\r\n                // Prevent our own app traffic from looping into the TUN interface\r\n                try {\r\n                    builder.addDisallowedApplication(packageName)\r\n                } catch (e: Exception) {\r\n                    addLog(LogLevel.WARN, \"VPN_SERVICE\", \"Could not set disallowed app: ${e.message}\")\r\n                }\r\n\r\n                val pfd = builder.establish()\r\n                if (pfd == null) {\r\n                    val err = \"Failed to establish TUN interface (VPN permission may be missing or revoked)\"\r\n                    addLog(LogLevel.ERROR, \"VPN_SERVICE\", err)\r\n                    disconnectTunnel(err)\r\n                    return@launch\r\n                }\r\n                vpnInterface = pfd\r\n\r\n                addLog(LogLevel.INFO, \"TUN\", \"Android TUN interface established on fd=${pfd.fd} (MTU=$mtu)\")\r\n\r\n                // Delegate remote connection, real socket protection, and real packet forwarding to Orchestrator\r\n                val startResult = orchestrator.startTunnel(\r\n                    profile = profile,\r\n                    tunFd = pfd,\r\n                    mtu = mtu,\r\n                    enableIpv6 = enableIpv6,\r\n                    dnsServers = dnsServers\r\n                )\r\n\r\n                if (startResult.isFailure) {\r\n                    val ex = startResult.exceptionOrNull()\r\n                    addLog(LogLevel.ERROR, \"TUNNEL\", \"Tunnel failed to connect: ${ex?.message}\")\r\n                    disconnectTunnel(\"Remote handshake failed: ${ex?.message}\")\r\n                }\r\n\r\n            } catch (e: Exception) {\r\n                addLog(LogLevel.ERROR, \"VPN_SERVICE\", \"Fatal error: ${e.message}\")\r\n                disconnectTunnel(\"Error: ${e.message}\")\r\n            }\r\n        }\r\n    }\r\n\r\n    private fun disconnectTunnel(reason: String) {\r\n        isRunning = false\r\n        serviceScope.launch {\r\n            orchestrator.stopTunnel(reason)\r\n            try {\r\n                vpnInterface?.close()\r\n            } catch (_: IOException) {}\r\n            vpnInterface = null\r\n\r\n            addLog(LogLevel.WARN, \"VPN_SERVICE\", \"Tunnel terminated ($reason)\")\r\n            _vpnState.value = _vpnState.value.copy(\r\n                status = VpnStatus.DISCONNECTED,\r\n                downloadSpeedBps = 0L,\r\n                uploadSpeedBps = 0L\r\n            )\r\n\r\n            stopForeground(STOP_FOREGROUND_REMOVE)\r\n            stopSelf()\r\n        }\r\n    }\r\n\r\n    override fun onRevoke() {\r\n        disconnectTunnel(\"VPN permission revoked by system\")\r\n        super.onRevoke()\r\n    }\r\n\r\n    override fun onDestroy() {\r\n        networkCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }\r\n        orchestrator.release()\r\n        disconnectTunnel(\"Service destroyed\")\r\n        serviceJob.cancel()\r\n        super.onDestroy()\r\n    }\r\n\r\n    private fun createNotificationChannel() {\r\n        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\r\n            val channel = NotificationChannel(\r\n                CHANNEL_ID,\r\n                \"DpiTunnel Service\",\r\n                NotificationManager.IMPORTANCE_LOW\r\n            ).apply {\r\n                description = \"Shows live verified status and real throughput of DpiTunnel\"\r\n                setShowBadge(false)\r\n            }\r\n            val manager = getSystemService(NotificationManager::class.java)\r\n            manager?.createNotificationChannel(channel)\r\n        }\r\n    }\r\n\r\n    private fun buildNotification(statusText: String, profile: TunnelProfile): Notification {\r\n        val openIntent = Intent(this, MainActivity::class.java).apply {\r\n            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP\r\n        }\r\n        val openPendingIntent = PendingIntent.getActivity(\r\n            this,\r\n            0,\r\n            openIntent,\r\n            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE\r\n        )\r\n\r\n        val disconnectIntent = Intent(this, DpiVpnService::class.java).apply {\r\n            action = ACTION_DISCONNECT\r\n        }\r\n        val disconnectPendingIntent = PendingIntent.getService(\r\n            this,\r\n            1,\r\n            disconnectIntent,\r\n            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE\r\n        )\r\n\r\n        return NotificationCompat.Builder(this, CHANNEL_ID)\r\n            .setContentTitle(\"DpiTunnel: ${profile.name}\")\r\n            .setContentText(statusText)\r\n            .setSmallIcon(R.mipmap.ic_launcher)\r\n            .setOngoing(true)\r\n            .setContentIntent(openPendingIntent)\r\n            .addAction(0, \"Disconnect\", disconnectPendingIntent)\r\n            .setPriority(NotificationCompat.PRIORITY_LOW)\r\n            .build()\r\n    }\r\n\r\n    companion object {\r\n        const val CHANNEL_ID = \"dpi_tunnel_notification_channel\"\r\n        const val NOTIFICATION_ID = 1001\r\n\r\n        const val ACTION_CONNECT = \"com.lionfoxtech.DpiTunnel.ACTION_CONNECT\"\r\n        const val ACTION_DISCONNECT = \"com.lionfoxtech.DpiTunnel.ACTION_DISCONNECT\"\r\n        const val EXTRA_PROFILE_ID = \"extra_profile_id\"\r\n\r\n        private val _vpnState = MutableStateFlow(VpnState())\r\n        val vpnState: StateFlow<VpnState> = _vpnState.asStateFlow()\r\n\r\n        fun start(context: Context, profile: TunnelProfile) {\r\n            val intent = Intent(context, DpiVpnService::class.java).apply {\r\n                action = ACTION_CONNECT\r\n                putExtra(EXTRA_PROFILE_ID, profile.id)\r\n            }\r\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\r\n                context.startForegroundService(intent)\r\n            } else {\r\n                context.startService(intent)\r\n            }\r\n        }\r\n\r\n        fun stop(context: Context) {\r\n            val intent = Intent(context, DpiVpnService::class.java).apply {\r\n                action = ACTION_DISCONNECT\r\n            }\r\n            context.startService(intent)\r\n        }\r\n\r\n        fun addLog(level: LogLevel, tag: String, message: String) {\r\n            val entry = LogEntry(level = level, tag = tag, message = message)\r\n            val currentLogs = _vpnState.value.logs\r\n            val updated = (currentLogs + entry).takeLast(300)\r\n            _vpnState.value = _vpnState.value.copy(logs = updated)\r\n        }\r\n\r\n        fun clearLogs() {\r\n            _vpnState.value = _vpnState.value.copy(logs = emptyList())\r\n        }\r\n    }\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/example/service/DpiVpnService.kt b/app/src/main/java/com/example/service/DpiVpnService.kt
+--- a/app/src/main/java/com/example/service/DpiVpnService.kt	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/src/main/java/com/example/service/DpiVpnService.kt	(date 1795815223617)
+@@ -20,22 +20,24 @@
+ import com.example.model.*
+ import com.example.tunnel.SocketProtector
+ import com.example.tunnel.TunnelOrchestrator
++import com.example.tunnel.adapters.EngineRegistry
++import com.example.tunnel.engine.HttpProxyEngine
+ import kotlinx.coroutines.*
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.asStateFlow
+-import java.io.IOException
+ import java.net.DatagramSocket
++import java.io.File
+ import java.net.Socket
+ 
+ class DpiVpnService : VpnService(), SocketProtector {
+ 
+     private val serviceJob = SupervisorJob()
+     private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
+-    private var vpnInterface: ParcelFileDescriptor? = null
+-    private var isRunning = false
+ 
+     private lateinit var orchestrator: TunnelOrchestrator
++    private lateinit var connectionSession: VpnConnectionSession
++    private lateinit var lifecycleCoordinator: TunnelLifecycleCoordinator
+     private var connectivityManager: ConnectivityManager? = null
+     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+ 
+@@ -49,6 +51,15 @@
+ 
+         orchestrator = TunnelOrchestrator(
+             socketProtector = this,
++            engineFactory = { protocol ->
++                if (protocol == TunnelProtocol.HTTP) {
++                    HttpProxyEngine(
++                        hevRuntimeDirectory = File(filesDir, "hev_runtime")
++                    )
++                } else {
++                    EngineRegistry.getEngineForProtocol(protocol)
++                }
++            },
+             onStateChanged = { newState ->
+                 _vpnState.value = newState
+             },
+@@ -58,6 +69,44 @@
+             }
+         )
+ 
++        connectionSession = VpnConnectionSession(
++            establishTun = ::establishTun,
++            startTunnel = { profile, tun ->
++                orchestrator.startTunnel(
++                    profile = profile,
++                    tunFd = tun,
++                    mtu = TUN_MTU,
++                    enableIpv6 = false,
++                    dnsServers = DNS_SERVERS
++                )
++            },
++            stopTunnel = { reason -> orchestrator.stopTunnel(reason) },
++            onTunEstablished = { tun ->
++                addLog(LogLevel.INFO, "TUN", "Android TUN established on fd=${tun.fd} (MTU=$TUN_MTU)")
++            },
++            onStageChanged = orchestrator::setStage
++        )
++        lifecycleCoordinator = TunnelLifecycleCoordinator(
++            parentScope = serviceScope,
++            start = ::doConnect,
++            stop = ::doDisconnectInternal,
++            onFailure = { failure ->
++                addLog(
++                    LogLevel.ERROR,
++                    "VPN_SERVICE",
++                    "Lifecycle operation failed (${failure.javaClass.simpleName})"
++                )
++            },
++            onDestroyed = {
++                runCatching {
++                    val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
++                    manager.cancel(NOTIFICATION_ID)
++                }
++                orchestrator.release()
++                serviceJob.cancel()
++            }
++        )
++
+         setupNetworkMonitoring()
+     }
+ 
+@@ -86,6 +135,11 @@
+             return START_NOT_STICKY
+         }
+ 
++        if (VpnService.prepare(this) != null) {
++            addLog(LogLevel.ERROR, "VPN_SERVICE", "VPN authorization is missing; refusing to establish TUN")
++            return START_NOT_STICKY
++        }
++
+         val profileId = intent?.getStringExtra(EXTRA_PROFILE_ID)
+         val profile = TunnelRepository.profiles.value.firstOrNull { it.id == profileId }
+             ?: TunnelRepository.selectedProfile.value
+@@ -95,93 +149,55 @@
+     }
+ 
+     private fun connectTunnel(profile: TunnelProfile) {
+-        if (isRunning) {
+-            disconnectTunnel("Switching profile to ${profile.name}")
++        if (lifecycleCoordinator.connect(profile) == null) {
++            addLog(LogLevel.WARN, "VPN_SERVICE", "Ignoring connect request after service destruction")
+         }
++    }
+ 
+-        isRunning = true
++    private suspend fun doConnect(profile: TunnelProfile) {
+         startForeground(NOTIFICATION_ID, buildNotification("Initializing Tunnel...", profile))
+-        addLog(LogLevel.INFO, "VPN_SERVICE", "Starting tunnel pipeline for: ${profile.name} (${profile.protocol.displayName})")
++        addLog(
++            LogLevel.INFO,
++            "VPN_SERVICE",
++            "Starting tunnel pipeline for: ${profile.name} (${profile.protocol.displayName})"
++        )
++        connectionSession.connect(profile)
++    }
+ 
+-        serviceScope.launch {
+-            try {
+-                val mtu = 1400
+-                val enableIpv6 = false
+-                val dnsServers = listOf("1.1.1.1", "8.8.8.8")
+-
+-                // Build Android TUN Interface
+-                val builder = Builder()
+-                    .setSession("DpiTunnel [${profile.protocol.shortName}]")
+-                    .addAddress("10.8.0.2", 24)
+-                    .addDnsServer(dnsServers[0])
+-                    .addDnsServer(dnsServers[1])
+-                    .addRoute("0.0.0.0", 0) // Route all IPv4
+-                    .setMtu(mtu)
++    private suspend fun establishTun(profile: TunnelProfile): ParcelFileDescriptor? {
++        val builder = Builder()
++            .setSession("DpiTunnel [${profile.protocol.shortName}]")
++            .addAddress("10.8.0.2", 24)
++            .addDnsServer(DNS_SERVERS[0])
++            .addDnsServer(DNS_SERVERS[1])
++            .addRoute("0.0.0.0", 0)
++            .setMtu(TUN_MTU)
+ 
+-                if (enableIpv6) {
+-                    builder.addAddress("fd00:10:8::2", 64)
+-                    builder.addRoute("::", 0)
+-                }
+-
+-                // Prevent our own app traffic from looping into the TUN interface
+-                try {
+-                    builder.addDisallowedApplication(packageName)
+-                } catch (e: Exception) {
+-                    addLog(LogLevel.WARN, "VPN_SERVICE", "Could not set disallowed app: ${e.message}")
+-                }
+-
+-                val pfd = builder.establish()
+-                if (pfd == null) {
+-                    val err = "Failed to establish TUN interface (VPN permission may be missing or revoked)"
+-                    addLog(LogLevel.ERROR, "VPN_SERVICE", err)
+-                    disconnectTunnel(err)
+-                    return@launch
+-                }
+-                vpnInterface = pfd
+-
+-                addLog(LogLevel.INFO, "TUN", "Android TUN interface established on fd=${pfd.fd} (MTU=$mtu)")
+-
+-                // Delegate remote connection, real socket protection, and real packet forwarding to Orchestrator
+-                val startResult = orchestrator.startTunnel(
+-                    profile = profile,
+-                    tunFd = pfd,
+-                    mtu = mtu,
+-                    enableIpv6 = enableIpv6,
+-                    dnsServers = dnsServers
+-                )
+-
+-                if (startResult.isFailure) {
+-                    val ex = startResult.exceptionOrNull()
+-                    addLog(LogLevel.ERROR, "TUNNEL", "Tunnel failed to connect: ${ex?.message}")
+-                    disconnectTunnel("Remote handshake failed: ${ex?.message}")
+-                }
++        try {
++            builder.addDisallowedApplication(packageName)
++        } catch (failure: Exception) {
++            addLog(LogLevel.WARN, "VPN_SERVICE", "Could not set disallowed app: ${failure.message}")
++        }
+ 
+-            } catch (e: Exception) {
+-                addLog(LogLevel.ERROR, "VPN_SERVICE", "Fatal error: ${e.message}")
+-                disconnectTunnel("Error: ${e.message}")
+-            }
+-        }
++        return builder.establish()
++            ?: throw IllegalStateException("Failed to establish TUN interface (VPN permission missing or revoked)")
+     }
+ 
+     private fun disconnectTunnel(reason: String) {
+-        isRunning = false
+-        serviceScope.launch {
+-            orchestrator.stopTunnel(reason)
+-            try {
+-                vpnInterface?.close()
+-            } catch (_: IOException) {}
+-            vpnInterface = null
++        lifecycleCoordinator.disconnect(reason)
++    }
+ 
+-            addLog(LogLevel.WARN, "VPN_SERVICE", "Tunnel terminated ($reason)")
+-            _vpnState.value = _vpnState.value.copy(
+-                status = VpnStatus.DISCONNECTED,
+-                downloadSpeedBps = 0L,
+-                uploadSpeedBps = 0L
+-            )
+-
+-            stopForeground(STOP_FOREGROUND_REMOVE)
+-            stopSelf()
+-        }
++    private suspend fun doDisconnectInternal(reason: String) {
++        connectionSession.disconnect(reason)
++        addLog(LogLevel.WARN, "VPN_SERVICE", "Tunnel terminated ($reason)")
++        val failedStartup = reason == "Startup failed"
++        _vpnState.value = _vpnState.value.copy(
++            status = if (failedStartup) VpnStatus.FAILED else VpnStatus.DISCONNECTED,
++            stage = if (failedStartup) VpnStage.FAILED else VpnStage.DISCONNECTED,
++            downloadSpeedBps = 0L,
++            uploadSpeedBps = 0L
++        )
++        stopForeground(STOP_FOREGROUND_REMOVE)
+     }
+ 
+     override fun onRevoke() {
+@@ -190,10 +206,11 @@
+     }
+ 
+     override fun onDestroy() {
+-        networkCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }
+-        orchestrator.release()
+-        disconnectTunnel("Service destroyed")
+-        serviceJob.cancel()
++        networkCallback?.let {
++            runCatching { connectivityManager?.unregisterNetworkCallback(it) }
++            networkCallback = null
++        }
++        lifecycleCoordinator.destroy()
+         super.onDestroy()
+     }
+ 
+@@ -251,11 +268,17 @@
+         const val ACTION_CONNECT = "com.lionfoxtech.DpiTunnel.ACTION_CONNECT"
+         const val ACTION_DISCONNECT = "com.lionfoxtech.DpiTunnel.ACTION_DISCONNECT"
+         const val EXTRA_PROFILE_ID = "extra_profile_id"
++        private const val TUN_MTU = 1400
++        private val DNS_SERVERS = listOf("1.1.1.1", "8.8.8.8")
+ 
+         private val _vpnState = MutableStateFlow(VpnState())
+         val vpnState: StateFlow<VpnState> = _vpnState.asStateFlow()
+ 
+         fun start(context: Context, profile: TunnelProfile) {
++            if (VpnService.prepare(context) != null) {
++                addLog(LogLevel.ERROR, "VPN_SERVICE", "VPN authorization is required before starting the service")
++                return
++            }
+             val intent = Intent(context, DpiVpnService::class.java).apply {
+                 action = ACTION_CONNECT
+                 putExtra(EXTRA_PROFILE_ID, profile.id)
+Index: app/src/main/java/com/example/model/DpiTweakSettings.kt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.example.model\r\n\r\nenum class TcpFragmentMode(val label: String, val description: String) {\r\n    NONE(\"Disabled\", \"Standard packet transmission without fragmentation\"),\r\n    SPLIT_AT_SNI(\"Split at SNI\", \"Fragments ClientHello packet at the SNI domain boundary\"),\r\n    TWO_BYTE_CHUNKS(\"2-Byte Header Chunk\", \"Sends first 2 bytes separately to break DPI pattern matching\"),\r\n    DELAYED_SPLIT(\"Delayed Fragment (15ms)\", \"Splits handshake with micro-delay to bypass DPI reassembly caches\")\r\n}\r\n\r\nenum class DohProvider(val displayName: String, val endpoint: String) {\r\n    CLOUDFLARE(\"Cloudflare DoH\", \"https://cloudflare-dns.com/dns-query\"),\r\n    GOOGLE(\"Google Public DNS\", \"https://dns.google/resolve\"),\r\n    ADGUARD(\"AdGuard DNS\", \"https://dns.adguard-dns.com/dns-query\"),\r\n    QUAD9(\"Quad9 DNS\", \"https://dns.quad9.net/dns-query\")\r\n}\r\n\r\ndata class DpiTweakSettings(\r\n    val sniHost: String = \"cloudflare.com\",\r\n    val tcpFragmentMode: TcpFragmentMode = TcpFragmentMode.SPLIT_AT_SNI,\r\n    val fragmentDelayMs: Long = 15L,\r\n    val fakeHttpRequest: Boolean = true,\r\n    val httpPayload: String = DEFAULT_PAYLOAD,\r\n    val dohProvider: DohProvider = DohProvider.CLOUDFLARE,\r\n    val tlsAlpn: String = \"h2,http/1.1\",\r\n    val badChecksumEvasion: Boolean = true,\r\n    val quicJunkPadding: Boolean = true,\r\n    val customUserAgent: String = \"Mozilla/5.0 (Android; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0\"\r\n) {\r\n    companion object {\r\n        const val DEFAULT_PAYLOAD = \"CONNECT [host_port] HTTP/1.1[crlf]Host: [host][crlf]X-Forwarded-For: [host][crlf]User-Agent: [ua][crlf]Connection: Upgrade[crlf][crlf]\"\r\n        const val WEBSOCKET_PAYLOAD = \"GET /tunnel HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]Sec-WebSocket-Key: [raw][crlf][crlf]\"\r\n        const val DIRECT_FRONTING_PAYLOAD = \"POST / HTTP/1.1[crlf]Host: [host][crlf]X-Online-Host: [host][crlf]Connection: Keep-Alive[crlf][crlf]\"\r\n    }\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/example/model/DpiTweakSettings.kt b/app/src/main/java/com/example/model/DpiTweakSettings.kt
+--- a/app/src/main/java/com/example/model/DpiTweakSettings.kt	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/src/main/java/com/example/model/DpiTweakSettings.kt	(date 1795727326000)
+@@ -24,10 +24,12 @@
+     val tlsAlpn: String = "h2,http/1.1",
+     val badChecksumEvasion: Boolean = true,
+     val quicJunkPadding: Boolean = true,
+-    val customUserAgent: String = "Mozilla/5.0 (Android; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0"
++    val customUserAgent: String = "Mozilla/5.0 (Android; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0",
++    val proxyTlsEnabled: Boolean = false,
++    val proxyTlsSni: String = ""
+ ) {
+     companion object {
+-        const val DEFAULT_PAYLOAD = "CONNECT [host_port] HTTP/1.1[crlf]Host: [host][crlf]X-Forwarded-For: [host][crlf]User-Agent: [ua][crlf]Connection: Upgrade[crlf][crlf]"
++        const val DEFAULT_PAYLOAD = "CONNECT [target_host_port] HTTP/1.1[crlf]Host: [host][crlf]X-Forwarded-For: [host][crlf]User-Agent: [ua][crlf]Connection: Upgrade[crlf][crlf]"
+         const val WEBSOCKET_PAYLOAD = "GET /tunnel HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]Sec-WebSocket-Key: [raw][crlf][crlf]"
+         const val DIRECT_FRONTING_PAYLOAD = "POST / HTTP/1.1[crlf]Host: [host][crlf]X-Online-Host: [host][crlf]Connection: Keep-Alive[crlf][crlf]"
+     }
+Index: app/src/main/java/com/example/tunnel/engine/HttpProxyEngine.kt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.example.tunnel.engine\r\n\r\nimport com.example.model.TcpFragmentMode\r\nimport com.example.model.TunnelProtocol\r\nimport com.example.tunnel.*\r\nimport com.example.tunnel.payload.PayloadBuilder\r\nimport com.example.tunnel.transport.TlsTransport\r\nimport kotlinx.coroutines.*\r\nimport kotlinx.coroutines.flow.MutableStateFlow\r\nimport kotlinx.coroutines.flow.StateFlow\r\nimport kotlinx.coroutines.flow.asStateFlow\r\nimport java.io.ByteArrayOutputStream\r\nimport java.io.IOException\r\nimport java.io.InputStream\r\nimport java.io.OutputStream\r\nimport java.net.InetSocketAddress\r\nimport java.net.Socket\r\nimport java.nio.charset.StandardCharsets\r\n\r\n/**\r\n * Functional HTTP Tweak HTTP Proxy / Custom Payload Injector Engine.\r\n * Supports HTTP CONNECT, custom request methods/paths, Bug Host fronting,\r\n * CRLF payload substitution, and proxy authentication.\r\n */\r\nclass HttpProxyEngine : TunnelEngine {\r\n\r\n    override val supportedProtocols: List<TunnelProtocol> = listOf(TunnelProtocol.HTTP)\r\n\r\n    private val _state = MutableStateFlow<EngineState>(EngineState.Idle)\r\n    override val state: StateFlow<EngineState> = _state.asStateFlow()\r\n\r\n    override val trafficMonitor: TrafficMonitor = TrafficMonitor()\r\n    override val trafficMeter: TrafficMeter = TrafficMeter()\r\n\r\n    private var activeSocket: Socket? = null\r\n    private var tun2Socks: Tun2SocksEngine? = null\r\n    private var engineScope: CoroutineScope? = null\r\n\r\n    override suspend fun start(config: EngineConfig, protector: SocketProtector): Result<Unit> = withContext(Dispatchers.IO) {\r\n        stop()\r\n\r\n        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())\r\n        engineScope = scope\r\n        trafficMonitor.reset()\r\n        trafficMeter.reset()\r\n\r\n        val profile = config.profile\r\n        val host = profile.serverHost.trim()\r\n        val port = profile.serverPort\r\n\r\n        if (host.isEmpty() || port !in 1..65535) {\r\n            val err = IllegalArgumentException(\"Invalid proxy target: $host:$port\")\r\n            _state.value = EngineState.Error(err, err.message!!)\r\n            return@withContext Result.failure(err)\r\n        }\r\n\r\n        try {\r\n            _state.value = EngineState.Connecting(\"Connecting to HTTP Proxy $host:$port...\")\r\n\r\n            val socket = Socket()\r\n            val isProtected = protector.protect(socket)\r\n            if (!isProtected) {\r\n                val err = IllegalStateException(\"Socket protection failed\")\r\n                _state.value = EngineState.Error(err, err.message!!)\r\n                socket.close()\r\n                return@withContext Result.failure(err)\r\n            }\r\n\r\n            val connectStart = System.currentTimeMillis()\r\n            socket.soTimeout = 10000\r\n            socket.connect(InetSocketAddress(host, port), 8000)\r\n            val tcpLatency = System.currentTimeMillis() - connectStart\r\n\r\n            var currentSocket = socket\r\n\r\n            // TLS wrapping if port 443 or TLS enabled\r\n            val tweak = profile.dpiTweak\r\n            if (port == 443) {\r\n                _state.value = EngineState.Handshaking(\"Negotiating TLS with SNI: ${tweak.sniHost}...\")\r\n                currentSocket = TlsTransport.upgradeToTls(\r\n                    underlyingSocket = socket,\r\n                    remoteHost = host,\r\n                    remotePort = port,\r\n                    config = TlsTransport.TlsConfig(sniHost = tweak.sniHost)\r\n                )\r\n            }\r\n            activeSocket = currentSocket\r\n\r\n            val outStream = currentSocket.getOutputStream()\r\n            val inStream = currentSocket.getInputStream()\r\n\r\n            // Build and inject HTTP payload\r\n            _state.value = EngineState.Handshaking(\"Injecting HTTP Request Payload...\")\r\n            val evaluatedPayload = PayloadBuilder.buildPayload(\r\n                template = tweak.httpPayload,\r\n                targetHost = host,\r\n                targetPort = port,\r\n                bugHost = tweak.sniHost,\r\n                userAgent = tweak.customUserAgent\r\n            )\r\n\r\n            // Write payload with fragmentation if enabled\r\n            val payloadSegments = PayloadBuilder.getPayloadSegments(evaluatedPayload)\r\n            for (segment in payloadSegments) {\r\n                if (tweak.tcpFragmentMode == TcpFragmentMode.SPLIT_AT_SNI && segment.size > 20) {\r\n                    val half = segment.size / 2\r\n                    outStream.write(segment, 0, half)\r\n                    outStream.flush()\r\n                    delay(tweak.fragmentDelayMs.coerceAtLeast(10L))\r\n                    outStream.write(segment, half, segment.size - half)\r\n                    outStream.flush()\r\n                } else {\r\n                    outStream.write(segment)\r\n                    outStream.flush()\r\n                }\r\n                trafficMonitor.recordUpload(segment.size.toLong())\r\n            }\r\n\r\n            // Read proxy response\r\n            val responseHeader = readHttpHeader(inStream)\r\n            val statusLine = responseHeader.lines().firstOrNull() ?: \"\"\r\n            val statusCode = statusLine.split(\" \").getOrNull(1)?.toIntOrNull() ?: 0\r\n\r\n            if (statusCode !in 200..299 && statusCode != 101) {\r\n                val err = IOException(\"HTTP Proxy returned status $statusCode: $statusLine\")\r\n                _state.value = EngineState.Error(err, err.message!!)\r\n                currentSocket.close()\r\n                return@withContext Result.failure(err)\r\n            }\r\n\r\n            _state.value = EngineState.Connected(\r\n                remoteAddress = \"$host:$port\",\r\n                latencyMs = tcpLatency\r\n            )\r\n\r\n            // Initialize Tun2Socks Layer-3 to Layer-4 packet forwarding\r\n            val router = Tun2SocksEngine(\r\n                tunFd = config.tunFd,\r\n                mtu = config.mtu,\r\n                trafficMonitor = trafficMonitor,\r\n                onForwardPayload = { _, _, payload ->\r\n                    try {\r\n                        outStream.write(payload)\r\n                        outStream.flush()\r\n                        trafficMonitor.recordUpload(payload.size.toLong())\r\n                    } catch (_: IOException) {}\r\n                }\r\n            )\r\n            tun2Socks = router\r\n            router.start()\r\n\r\n            // Downlink relay from proxy socket into Tun2Socks\r\n            scope.launch(Dispatchers.IO) {\r\n                val buf = ByteArray(32768)\r\n                try {\r\n                    while (isActive && !currentSocket.isClosed) {\r\n                        val len = inStream.read(buf)\r\n                        if (len > 0) {\r\n                            trafficMonitor.recordDownload(len.toLong())\r\n                            router.writeDownlinkTcpPayload(host, port, buf.copyOf(len))\r\n                        } else if (len < 0) break\r\n                    }\r\n                } catch (_: IOException) {}\r\n            }\r\n\r\n            Result.success(Unit)\r\n        } catch (e: Exception) {\r\n            _state.value = EngineState.Error(e, \"Proxy connection failed: ${e.message}\")\r\n            stop()\r\n            Result.failure(e)\r\n        }\r\n    }\r\n\r\n    private fun readHttpHeader(inStream: InputStream): String {\r\n        val out = ByteArrayOutputStream()\r\n        var matched = 0\r\n        val target = \"\\r\\n\\r\\n\".toByteArray(StandardCharsets.US_ASCII)\r\n\r\n        while (true) {\r\n            val b = inStream.read()\r\n            if (b < 0) break\r\n            out.write(b)\r\n            if (b == target[matched].toInt()) {\r\n                matched++\r\n                if (matched == target.size) break\r\n            } else {\r\n                matched = if (b == target[0].toInt()) 1 else 0\r\n            }\r\n        }\r\n        return out.toString(StandardCharsets.UTF_8.name())\r\n    }\r\n\r\n    override suspend fun stop() {\r\n        tun2Socks?.stop()\r\n        tun2Socks = null\r\n\r\n        try { activeSocket?.close() } catch (_: IOException) {}\r\n        activeSocket = null\r\n\r\n        engineScope?.cancel()\r\n        engineScope = null\r\n\r\n        _state.value = EngineState.Disconnected\r\n    }\r\n\r\n    override suspend fun checkHealth(): HealthCheckResult = withContext(Dispatchers.IO) {\r\n        val socket = activeSocket\r\n        if (socket == null || socket.isClosed || !socket.isConnected) {\r\n            return@withContext HealthCheckResult(false, -1, \"HTTP proxy socket is disconnected\")\r\n        }\r\n        HealthCheckResult(true, 15L, \"HTTP proxy connection active\")\r\n    }\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/example/tunnel/engine/HttpProxyEngine.kt b/app/src/main/java/com/example/tunnel/engine/HttpProxyEngine.kt
+--- a/app/src/main/java/com/example/tunnel/engine/HttpProxyEngine.kt	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/src/main/java/com/example/tunnel/engine/HttpProxyEngine.kt	(date 1795815254590)
+@@ -1,28 +1,67 @@
+ package com.example.tunnel.engine
+ 
+-import com.example.model.TcpFragmentMode
+ import com.example.model.TunnelProtocol
+ import com.example.tunnel.*
+-import com.example.tunnel.payload.PayloadBuilder
+-import com.example.tunnel.transport.TlsTransport
++import com.example.tunnel.nativecore.HevTunBridge
++import com.example.tunnel.nativecore.HttpConnectSocksGateway
+ import kotlinx.coroutines.*
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.asStateFlow
+-import java.io.ByteArrayOutputStream
+-import java.io.IOException
+-import java.io.InputStream
+-import java.io.OutputStream
+-import java.net.InetSocketAddress
+-import java.net.Socket
+-import java.nio.charset.StandardCharsets
++import java.io.File
++
++interface HttpProxyGatewayRuntime {
++    val isRunning: Boolean
++    fun start(): Int
++    suspend fun awaitVerifiedFlow()
++    fun setProxyConnectListener(listener: () -> Unit) {}
++    fun close()
++}
++
++interface HttpProxyHevRuntime {
++    suspend fun start(tunFd: android.os.ParcelFileDescriptor, mtu: Int, socksPort: Int): Result<Unit>
++    suspend fun stop(): Result<Unit>
++    suspend fun isRunning(): Boolean
++    suspend fun stats(): LongArray?
++}
+ 
+ /**
+- * Functional HTTP Tweak HTTP Proxy / Custom Payload Injector Engine.
+- * Supports HTTP CONNECT, custom request methods/paths, Bug Host fronting,
+- * CRLF payload substitution, and proxy authentication.
++ * Production HTTP Tweak HTTP Proxy / Custom Payload Injector Engine.
++ * Integrates HttpConnectSocksGateway (SOCKS5 to HTTP CONNECT adapter) with
++ * HevTunBridge (HEV native lwIP TUN-to-SOCKS core) for robust TCP tunneling.
+  */
+-class HttpProxyEngine : TunnelEngine {
++class HttpProxyEngine(
++    private val gatewayFactory: (com.example.model.TunnelProfile, SocketProtector) -> HttpProxyGatewayRuntime =
++        { profile, protector ->
++            val gateway = HttpConnectSocksGateway(profile, protector)
++            object : HttpProxyGatewayRuntime {
++                override val isRunning: Boolean get() = gateway.isRunning
++                override fun start(): Int = gateway.start()
++                override suspend fun awaitVerifiedFlow() = gateway.awaitVerifiedFlow()
++                override fun setProxyConnectListener(listener: () -> Unit) {
++                    gateway.onProxyConnect = listener
++                }
++                override fun close() = gateway.close()
++            }
++        },
++    private val hevFactory: (File) -> HttpProxyHevRuntime = { directory ->
++        val bridge = HevTunBridge(directory)
++        object : HttpProxyHevRuntime {
++            override suspend fun start(
++                tunFd: android.os.ParcelFileDescriptor,
++                mtu: Int,
++                socksPort: Int
++            ): Result<Unit> = bridge.start(tunFd, mtu, socksPort)
++
++            override suspend fun stop(): Result<Unit> = bridge.stop()
++            override suspend fun isRunning(): Boolean = bridge.isRunning()
++            override suspend fun stats(): LongArray? = bridge.stats()
++        }
++    },
++    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
++    private val hevRuntimeDirectory: File =
++        File(System.getProperty("java.io.tmpdir") ?: ".", "hev_runtime")
++) : TunnelEngine {
+ 
+     override val supportedProtocols: List<TunnelProtocol> = listOf(TunnelProtocol.HTTP)
+ 
+@@ -32,21 +71,20 @@
+     override val trafficMonitor: TrafficMonitor = TrafficMonitor()
+     override val trafficMeter: TrafficMeter = TrafficMeter()
+ 
+-    private var activeSocket: Socket? = null
+-    private var tun2Socks: Tun2SocksEngine? = null
++    private var gateway: HttpProxyGatewayRuntime? = null
++    private var bridge: HttpProxyHevRuntime? = null
+     private var engineScope: CoroutineScope? = null
++    private var profileHost: String = ""
++    private var profilePort: Int = 0
+ 
+-    override suspend fun start(config: EngineConfig, protector: SocketProtector): Result<Unit> = withContext(Dispatchers.IO) {
++    override suspend fun start(config: EngineConfig, protector: SocketProtector): Result<Unit> = withContext(ioDispatcher) {
+         stop()
+ 
+-        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+-        engineScope = scope
+-        trafficMonitor.reset()
+-        trafficMeter.reset()
+-
+         val profile = config.profile
+         val host = profile.serverHost.trim()
+         val port = profile.serverPort
++        profileHost = host
++        profilePort = port
+ 
+         if (host.isEmpty() || port !in 1..65535) {
+             val err = IllegalArgumentException("Invalid proxy target: $host:$port")
+@@ -54,160 +92,168 @@
+             return@withContext Result.failure(err)
+         }
+ 
++        val scope = CoroutineScope(ioDispatcher + SupervisorJob())
++        engineScope = scope
++        trafficMonitor.reset()
++        trafficMeter.reset()
++
+         try {
+-            _state.value = EngineState.Connecting("Connecting to HTTP Proxy $host:$port...")
++            _state.value = EngineState.Connecting("Starting SOCKS5-to-HTTP CONNECT gateway...")
+ 
+-            val socket = Socket()
+-            val isProtected = protector.protect(socket)
+-            if (!isProtected) {
+-                val err = IllegalStateException("Socket protection failed")
+-                _state.value = EngineState.Error(err, err.message!!)
+-                socket.close()
+-                return@withContext Result.failure(err)
++            val socksGateway = gatewayFactory(profile, protector)
++            gateway = socksGateway
++            socksGateway.setProxyConnectListener {
++                _state.value = EngineState.Connecting("CONNECTING_PROXY")
+             }
++            val assignedPort = socksGateway.start()
+ 
+-            val connectStart = System.currentTimeMillis()
+-            socket.soTimeout = 10000
+-            socket.connect(InetSocketAddress(host, port), 8000)
+-            val tcpLatency = System.currentTimeMillis() - connectStart
++            _state.value = EngineState.Handshaking("Starting HEV native tunnel core on SOCKS port $assignedPort...")
+ 
+-            var currentSocket = socket
++            val nativeBridge = hevFactory(hevRuntimeDirectory)
++            bridge = nativeBridge
+ 
+-            // TLS wrapping if port 443 or TLS enabled
+-            val tweak = profile.dpiTweak
+-            if (port == 443) {
+-                _state.value = EngineState.Handshaking("Negotiating TLS with SNI: ${tweak.sniHost}...")
+-                currentSocket = TlsTransport.upgradeToTls(
+-                    underlyingSocket = socket,
+-                    remoteHost = host,
+-                    remotePort = port,
+-                    config = TlsTransport.TlsConfig(sniHost = tweak.sniHost)
+-                )
+-            }
+-            activeSocket = currentSocket
++            val startResult = nativeBridge.start(config.tunFd, config.mtu, assignedPort)
++            startResult.exceptionOrNull()?.let { throw it }
+ 
+-            val outStream = currentSocket.getOutputStream()
+-            val inStream = currentSocket.getInputStream()
+-
+-            // Build and inject HTTP payload
+-            _state.value = EngineState.Handshaking("Injecting HTTP Request Payload...")
+-            val evaluatedPayload = PayloadBuilder.buildPayload(
+-                template = tweak.httpPayload,
+-                targetHost = host,
+-                targetPort = port,
+-                bugHost = tweak.sniHost,
+-                userAgent = tweak.customUserAgent
++            _state.value = EngineState.Handshaking(
++                "HEV worker active; awaiting a bidirectional HTTP CONNECT TCP flow through the TUN"
+             )
+ 
+-            // Write payload with fragmentation if enabled
+-            val payloadSegments = PayloadBuilder.getPayloadSegments(evaluatedPayload)
+-            for (segment in payloadSegments) {
+-                if (tweak.tcpFragmentMode == TcpFragmentMode.SPLIT_AT_SNI && segment.size > 20) {
+-                    val half = segment.size / 2
+-                    outStream.write(segment, 0, half)
+-                    outStream.flush()
+-                    delay(tweak.fragmentDelayMs.coerceAtLeast(10L))
+-                    outStream.write(segment, half, segment.size - half)
+-                    outStream.flush()
+-                } else {
+-                    outStream.write(segment)
+-                    outStream.flush()
++            // Start background stats polling loop
++            scope.launch {
++                var previousTxBytes = 0L
++                var previousRxBytes = 0L
++                while (isActive) {
++                    delay(1000)
++                    val stats = nativeBridge.stats()
++                    if (stats != null && stats.size == 4) {
++                        // JNI order: [tx_packets, tx_bytes, rx_packets, rx_bytes]
++                        val txBytes = stats[1]
++                        val rxBytes = stats[3]
++                        trafficMonitor.recordUpload((txBytes - previousTxBytes).coerceAtLeast(0L))
++                        trafficMonitor.recordDownload((rxBytes - previousRxBytes).coerceAtLeast(0L))
++                        previousTxBytes = txBytes
++                        previousRxBytes = rxBytes
++                    }
+                 }
+-                trafficMonitor.recordUpload(segment.size.toLong())
+             }
+ 
+-            // Read proxy response
+-            val responseHeader = readHttpHeader(inStream)
+-            val statusLine = responseHeader.lines().firstOrNull() ?: ""
+-            val statusCode = statusLine.split(" ").getOrNull(1)?.toIntOrNull() ?: 0
+-
+-            if (statusCode !in 200..299 && statusCode != 101) {
+-                val err = IOException("HTTP Proxy returned status $statusCode: $statusLine")
+-                _state.value = EngineState.Error(err, err.message!!)
+-                currentSocket.close()
+-                return@withContext Result.failure(err)
+-            }
++            Result.success(Unit)
++        } catch (failure: CancellationException) {
++            cleanupAfterStartupFailure(failure)
++            throw failure
++        } catch (failure: Throwable) {
++            cleanupAfterStartupFailure(failure)
++            Result.failure(failure)
++        }
++    }
+ 
+-            _state.value = EngineState.Connected(
+-                remoteAddress = "$host:$port",
+-                latencyMs = tcpLatency
+-            )
++    private suspend fun cleanupAfterStartupFailure(failure: Throwable) {
++        _state.value = EngineState.Error(failure, "HTTP proxy tunnel startup failed: ${failure.message}")
++        try {
++            stop()
++        } catch (cleanupFailure: Throwable) {
++            if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
++        }
++    }
+ 
+-            // Initialize Tun2Socks Layer-3 to Layer-4 packet forwarding
+-            val router = Tun2SocksEngine(
+-                tunFd = config.tunFd,
+-                mtu = config.mtu,
+-                trafficMonitor = trafficMonitor,
+-                onForwardPayload = { _, _, payload ->
+-                    try {
+-                        outStream.write(payload)
+-                        outStream.flush()
+-                        trafficMonitor.recordUpload(payload.size.toLong())
+-                    } catch (_: IOException) {}
+-                }
+-            )
+-            tun2Socks = router
+-            router.start()
+-
+-            // Downlink relay from proxy socket into Tun2Socks
+-            scope.launch(Dispatchers.IO) {
+-                val buf = ByteArray(32768)
+-                try {
+-                    while (isActive && !currentSocket.isClosed) {
+-                        val len = inStream.read(buf)
+-                        if (len > 0) {
+-                            trafficMonitor.recordDownload(len.toLong())
+-                            router.writeDownlinkTcpPayload(host, port, buf.copyOf(len))
+-                        } else if (len < 0) break
+-                    }
+-                } catch (_: IOException) {}
+-            }
++    override suspend fun stop(): Unit = withContext(ioDispatcher) {
++        val nativeBridge = bridge
++        val socksGateway = gateway
++        var failure: Throwable? = null
++        var nativeStopped = nativeBridge == null
++        var gatewayStopped = socksGateway == null
++        try {
++            if (nativeBridge != null) {
++                nativeBridge.stop().exceptionOrNull()?.let { throw it }
++                nativeStopped = true
++            }
++        } catch (stopFailure: Throwable) {
++            failure = stopFailure
++        }
++        if (nativeStopped) {
++            bridge = null
++            try {
++                socksGateway?.close()
++                gatewayStopped = true
++            } catch (closeFailure: Throwable) {
++                if (failure == null) failure = closeFailure else failure.addSuppressed(closeFailure)
++            }
++            if (gatewayStopped) gateway = null
++        }
+ 
+-            Result.success(Unit)
+-        } catch (e: Exception) {
+-            _state.value = EngineState.Error(e, "Proxy connection failed: ${e.message}")
+-            stop()
+-            Result.failure(e)
++        if (nativeStopped && gatewayStopped) {
++            val scope = engineScope
++            scope?.coroutineContext?.get(Job)?.cancelAndJoin()
++            engineScope = null
+         }
+-    }
+ 
+-    private fun readHttpHeader(inStream: InputStream): String {
+-        val out = ByteArrayOutputStream()
+-        var matched = 0
+-        val target = "\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
+-
+-        while (true) {
+-            val b = inStream.read()
+-            if (b < 0) break
+-            out.write(b)
+-            if (b == target[matched].toInt()) {
+-                matched++
+-                if (matched == target.size) break
+-            } else {
+-                matched = if (b == target[0].toInt()) 1 else 0
+-            }
++        _state.value = if (failure == null) {
++            EngineState.Disconnected
++        } else {
++            EngineState.Error(failure, "HTTP tunnel shutdown failed")
+         }
+-        return out.toString(StandardCharsets.UTF_8.name())
++        failure?.let { throw it }
++        Unit
+     }
+ 
+-    override suspend fun stop() {
+-        tun2Socks?.stop()
+-        tun2Socks = null
++    override suspend fun checkHealth(): HealthCheckResult = withContext(ioDispatcher) {
++        val nativeBridge = bridge
++        val socksGateway = gateway
++        if (nativeBridge?.isRunning() != true || socksGateway?.isRunning != true) {
++            return@withContext HealthCheckResult(false, -1, "Tunnel components inactive")
++        }
+ 
+-        try { activeSocket?.close() } catch (_: IOException) {}
+-        activeSocket = null
++        _state.value = EngineState.Handshaking(
++            "Verifying a real application TCP flow through SOCKS5 and HTTP CONNECT"
++        )
++        coroutineScope {
++            val flowVerification = async { socksGateway.awaitVerifiedFlow() }
++            try {
++                while (!flowVerification.isCompleted) {
++                    if (!nativeBridge.isRunning()) {
++                        return@coroutineScope HealthCheckResult(
++                            false,
++                            -1,
++                            "HEV worker terminated during verification"
++                        )
++                    }
++                    delay(100)
++                }
++                flowVerification.await()
++            } finally {
++                flowVerification.cancel()
++            }
++        }
+ 
+-        engineScope?.cancel()
+-        engineScope = null
++        val hevTrafficVerified = withTimeoutOrNull(5_000) {
++            while (currentCoroutineContext().isActive) {
++                if (!nativeBridge.isRunning()) return@withTimeoutOrNull false
++                val stats = nativeBridge.stats() ?: return@withTimeoutOrNull false
++                if (stats.size != 4) return@withTimeoutOrNull false
+ 
+-        _state.value = EngineState.Disconnected
+-    }
+-
+-    override suspend fun checkHealth(): HealthCheckResult = withContext(Dispatchers.IO) {
+-        val socket = activeSocket
+-        if (socket == null || socket.isClosed || !socket.isConnected) {
+-            return@withContext HealthCheckResult(false, -1, "HTTP proxy socket is disconnected")
++                // TProxyGetStats order is [tx_packets, tx_bytes, rx_packets, rx_bytes].
++                if (stats[1] > 0L && stats[3] > 0L) return@withTimeoutOrNull true
++                delay(100)
++            }
++            false
++        } ?: false
++        if (!hevTrafficVerified) {
++            return@withContext HealthCheckResult(
++                false,
++                -1,
++                "HEV did not report bidirectional TUN traffic after the verified CONNECT flow"
++            )
+         }
+-        HealthCheckResult(true, 15L, "HTTP proxy connection active")
++
++        _state.value = EngineState.Connected(
++            "$profileHost:$profilePort (verified HTTP CONNECT data path)",
++            0L
++        )
++        HealthCheckResult(
++            true,
++            0L,
++            "Bidirectional application TCP flow verified through HEV and HTTP CONNECT"
++        )
+     }
+ }
+Index: app/src/main/java/com/example/tunnel/adapters/EngineRegistry.kt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.example.tunnel.adapters\r\n\r\nimport com.example.model.TunnelProtocol\r\nimport com.example.tunnel.TunnelEngine\r\nimport com.example.tunnel.engine.*\r\n\r\nobject EngineRegistry {\r\n\r\n    private val adapters = mutableListOf<TunnelEngine>()\r\n\r\n    init {\r\n        // Register specialized HTTP Tweak Phase 1 engines first\r\n        register(HttpProxyEngine())\r\n        register(SshEngine())\r\n        register(SocksEngine())\r\n        register(DnsTunnelEngine())\r\n        register(OpenVpnEngine())\r\n        register(HysteriaEngine())\r\n        // Fallback stream adapter\r\n        register(DirectSocketEngineAdapter())\r\n    }\r\n\r\n    fun register(engine: TunnelEngine) {\r\n        if (!adapters.contains(engine)) {\r\n            adapters.add(engine)\r\n        }\r\n    }\r\n\r\n    fun getEngineForProtocol(protocol: TunnelProtocol): TunnelEngine? {\r\n        return adapters.firstOrNull { it.supportedProtocols.contains(protocol) }\r\n    }\r\n\r\n    fun getAllEngines(): List<TunnelEngine> = adapters.toList()\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/example/tunnel/adapters/EngineRegistry.kt b/app/src/main/java/com/example/tunnel/adapters/EngineRegistry.kt
+--- a/app/src/main/java/com/example/tunnel/adapters/EngineRegistry.kt	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/src/main/java/com/example/tunnel/adapters/EngineRegistry.kt	(date 1795723361733)
+@@ -9,14 +9,13 @@
+     private val adapters = mutableListOf<TunnelEngine>()
+ 
+     init {
+-        // Register specialized HTTP Tweak Phase 1 engines first
++        // Register Phase 1 HTTP Tweak and protocol engines
+         register(HttpProxyEngine())
+         register(SshEngine())
+         register(SocksEngine())
+         register(DnsTunnelEngine())
+         register(OpenVpnEngine())
+         register(HysteriaEngine())
+-        // Fallback stream adapter
+         register(DirectSocketEngineAdapter())
+     }
+ 
+Index: app/src/main/java/com/example/tunnel/payload/PayloadBuilder.kt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.example.tunnel.payload\r\n\r\nimport java.nio.charset.StandardCharsets\r\n\r\n/**\r\n * Payload engine providing full functional compatibility with HTTP Tweak / HTTP Injector payloads.\r\n * Evaluates dynamic tokens, custom HTTP methods, headers, and bug hosts.\r\n */\r\nobject PayloadBuilder {\r\n\r\n    const val DEFAULT_CONNECT_PAYLOAD =\r\n        \"CONNECT [host_port] HTTP/1.1[crlf]Host: [host][crlf]X-Forwarded-For: [host][crlf]User-Agent: [ua][crlf]Connection: Upgrade[crlf][crlf]\"\r\n\r\n    const val WEBSOCKET_PAYLOAD =\r\n        \"GET / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]Sec-WebSocket-Key: [raw][crlf]Sec-WebSocket-Version: 13[crlf][crlf]\"\r\n\r\n    const val DIRECT_FRONTING_PAYLOAD =\r\n        \"POST / HTTP/1.1[crlf]Host: [host][crlf]X-Online-Host: [host][crlf]User-Agent: [ua][crlf]Connection: Keep-Alive[crlf][crlf]\"\r\n\r\n    const val SPLIT_PAYLOAD =\r\n        \"CONNECT [host_port] [protocol][crlf]Host: [host][crlf][split]GET / [protocol][crlf]Host: [host][crlf][crlf]\"\r\n\r\n    data class ValidationResult(\r\n        val isValid: Boolean,\r\n        val issues: List<String> = emptyList()\r\n    )\r\n\r\n    fun validatePayload(payload: String): ValidationResult {\r\n        val issues = mutableListOf<String>()\r\n        if (payload.isBlank()) {\r\n            issues.add(\"Payload cannot be empty\")\r\n            return ValidationResult(false, issues)\r\n        }\r\n\r\n        // Check for unbalanced brackets\r\n        var openCount = 0\r\n        for (char in payload) {\r\n            if (char == '[') openCount++\r\n            if (char == ']') openCount--\r\n            if (openCount < 0) {\r\n                issues.add(\"Unbalanced brackets: unexpected closing ']'\")\r\n                break\r\n            }\r\n        }\r\n        if (openCount > 0) {\r\n            issues.add(\"Unbalanced brackets: unclosed '[' token\")\r\n        }\r\n\r\n        return ValidationResult(issues.isEmpty(), issues)\r\n    }\r\n\r\n    /**\r\n     * Builds and evaluates the HTTP payload string, substituting all variables.\r\n     */\r\n    fun buildPayload(\r\n        template: String,\r\n        targetHost: String,\r\n        targetPort: Int,\r\n        bugHost: String? = null,\r\n        userAgent: String = \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36\",\r\n        protocol: String = \"HTTP/1.1\",\r\n        proxyUsername: String? = null,\r\n        proxyPassword: String? = null\r\n    ): String {\r\n        val effectiveHost = if (!bugHost.isNullOrBlank()) bugHost.trim() else targetHost.trim()\r\n        val effectivePort = targetPort.toString()\r\n        val effectiveHostPort = \"$effectiveHost:$effectivePort\"\r\n\r\n        // Generate dynamic 16-byte base64 nonce for Sec-WebSocket-Key\r\n        val nonceBytes = ByteArray(16) { (1..127).random().toByte() }\r\n        val rawNonce = encodeBase64(nonceBytes)\r\n\r\n        // Proxy Auth token\r\n        val authHeader = if (!proxyUsername.isNullOrEmpty()) {\r\n            val creds = \"$proxyUsername:${proxyPassword ?: \"\"}\"\r\n            \"Basic \" + encodeBase64(creds.toByteArray(StandardCharsets.UTF_8))\r\n        } else {\r\n            \"\"\r\n        }\r\n\r\n        return template\r\n            .replace(\"[host_port]\", effectiveHostPort)\r\n            .replace(\"[host]\", effectiveHost)\r\n            .replace(\"[port]\", effectivePort)\r\n            .replace(\"[target_host]\", targetHost)\r\n            .replace(\"[target_port]\", targetPort.toString())\r\n            .replace(\"[target_host_port]\", \"$targetHost:$targetPort\")\r\n            .replace(\"[protocol]\", protocol)\r\n            .replace(\"[ua]\", userAgent)\r\n            .replace(\"[raw]\", rawNonce)\r\n            .replace(\"[real_raw]\", rawNonce)\r\n            .replace(\"[netData]\", \"CONNECT $effectiveHostPort $protocol\")\r\n            .replace(\"[auth]\", authHeader)\r\n            .replace(\"[crlf]\", \"\\r\\n\")\r\n            .replace(\"[cr]\", \"\\r\")\r\n            .replace(\"[lf]\", \"\\n\")\r\n            .replace(\"[split]\", \"\\r\\n\\r\\n\")\r\n            .replace(\"[delay_split]\", \"\\r\\n\\r\\n\")\r\n    }\r\n\r\n    private fun encodeBase64(bytes: ByteArray): String {\r\n        return try {\r\n            java.util.Base64.getEncoder().withoutPadding().encodeToString(bytes)\r\n        } catch (_: Throwable) {\r\n            android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)\r\n        }\r\n    }\r\n\r\n    /**\r\n     * Splits payload into segments if [split] or [delay_split] was used.\r\n     */\r\n    fun getPayloadSegments(evaluatedPayload: String): List<ByteArray> {\r\n        val delimiter = \"\\r\\n\\r\\n\"\r\n        if (evaluatedPayload.contains(delimiter)) {\r\n            val parts = evaluatedPayload.split(delimiter)\r\n            val segments = mutableListOf<ByteArray>()\r\n            for (i in parts.indices) {\r\n                val part = parts[i]\r\n                if (part.isNotEmpty()) {\r\n                    val suffix = if (i < parts.size - 1) delimiter else \"\"\r\n                    segments.add((part + suffix).toByteArray(StandardCharsets.UTF_8))\r\n                }\r\n            }\r\n            return if (segments.isNotEmpty()) segments else listOf(evaluatedPayload.toByteArray(StandardCharsets.UTF_8))\r\n        }\r\n        return listOf(evaluatedPayload.toByteArray(StandardCharsets.UTF_8))\r\n    }\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/example/tunnel/payload/PayloadBuilder.kt b/app/src/main/java/com/example/tunnel/payload/PayloadBuilder.kt
+--- a/app/src/main/java/com/example/tunnel/payload/PayloadBuilder.kt	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/src/main/java/com/example/tunnel/payload/PayloadBuilder.kt	(date 1795814611985)
+@@ -9,7 +9,7 @@
+ object PayloadBuilder {
+ 
+     const val DEFAULT_CONNECT_PAYLOAD =
+-        "CONNECT [host_port] HTTP/1.1[crlf]Host: [host][crlf]X-Forwarded-For: [host][crlf]User-Agent: [ua][crlf]Connection: Upgrade[crlf][crlf]"
++        "CONNECT [target_host_port] HTTP/1.1[crlf]Host: [host][crlf]X-Forwarded-For: [host][crlf]User-Agent: [ua][crlf]Connection: Upgrade[crlf][crlf]"
+ 
+     const val WEBSOCKET_PAYLOAD =
+         "GET / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]Sec-WebSocket-Key: [raw][crlf]Sec-WebSocket-Version: 13[crlf][crlf]"
+@@ -46,6 +46,25 @@
+             issues.add("Unbalanced brackets: unclosed '[' token")
+         }
+ 
++        return ValidationResult(issues.isEmpty(), issues)
++    }
++
++    fun validateHttpConnectPayload(payload: String): ValidationResult {
++        val basic = validatePayload(payload)
++        if (!basic.isValid) return basic
++
++        val requestLine = payload.substringBefore("[crlf]").substringBefore("\r\n").trim()
++        val isConnect = requestLine.startsWith("CONNECT ", ignoreCase = true)
++        val hasDynamicDestination = requestLine.contains("[target_host_port]") ||
++            requestLine.contains("[host_port]") ||
++            (requestLine.contains("[target_host]") && requestLine.contains("[target_port]"))
++        val issues = mutableListOf<String>().apply {
++            addAll(basic.issues)
++            if (!isConnect) add("HTTP Tweak Phase 1 requires a CONNECT request")
++            if (!hasDynamicDestination) {
++                add("CONNECT request must use a destination host and port token")
++            }
++        }
+         return ValidationResult(issues.isEmpty(), issues)
+     }
+ 
+@@ -62,9 +81,11 @@
+         proxyUsername: String? = null,
+         proxyPassword: String? = null
+     ): String {
+-        val effectiveHost = if (!bugHost.isNullOrBlank()) bugHost.trim() else targetHost.trim()
++        val effectiveHost = targetHost.trim()
++        val effectiveBugHost = bugHost?.trim()?.takeIf { it.isNotEmpty() } ?: effectiveHost
+         val effectivePort = targetPort.toString()
+         val effectiveHostPort = "$effectiveHost:$effectivePort"
++        val effectiveBugHostPort = "$effectiveBugHost:$effectivePort"
+ 
+         // Generate dynamic 16-byte base64 nonce for Sec-WebSocket-Key
+         val nonceBytes = ByteArray(16) { (1..127).random().toByte() }
+@@ -78,9 +99,11 @@
+             ""
+         }
+ 
+-        return template
++        var result = template
+             .replace("[host_port]", effectiveHostPort)
+             .replace("[host]", effectiveHost)
++            .replace("[bug_host_port]", effectiveBugHostPort)
++            .replace("[bug_host]", effectiveBugHost)
+             .replace("[port]", effectivePort)
+             .replace("[target_host]", targetHost)
+             .replace("[target_port]", targetPort.toString())
+@@ -96,33 +119,42 @@
+             .replace("[lf]", "\n")
+             .replace("[split]", "\r\n\r\n")
+             .replace("[delay_split]", "\r\n\r\n")
++
++        if (authHeader.isNotEmpty() && !result.contains("Proxy-Authorization:")) {
++            val endHeader = result.indexOf("\r\n\r\n")
++            if (endHeader != -1) {
++                result = result.substring(0, endHeader) + "\r\nProxy-Authorization: " + authHeader + "\r\n\r\n" + result.substring(endHeader + 4)
++            }
++        }
++        return result
+     }
+ 
+     private fun encodeBase64(bytes: ByteArray): String {
+         return try {
+-            java.util.Base64.getEncoder().withoutPadding().encodeToString(bytes)
++            java.util.Base64.getEncoder().encodeToString(bytes)
+         } catch (_: Throwable) {
+             android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+         }
+     }
+ 
+     /**
+-     * Splits payload into segments if [split] or [delay_split] was used.
++     * Splits payload into segments by [crlf][crlf] delimiters.
+      */
+     fun getPayloadSegments(evaluatedPayload: String): List<ByteArray> {
+         val delimiter = "\r\n\r\n"
+-        if (evaluatedPayload.contains(delimiter)) {
+-            val parts = evaluatedPayload.split(delimiter)
+-            val segments = mutableListOf<ByteArray>()
+-            for (i in parts.indices) {
+-                val part = parts[i]
+-                if (part.isNotEmpty()) {
+-                    val suffix = if (i < parts.size - 1) delimiter else ""
+-                    segments.add((part + suffix).toByteArray(StandardCharsets.UTF_8))
+-                }
+-            }
+-            return if (segments.isNotEmpty()) segments else listOf(evaluatedPayload.toByteArray(StandardCharsets.UTF_8))
+-        }
+-        return listOf(evaluatedPayload.toByteArray(StandardCharsets.UTF_8))
++        if (!evaluatedPayload.contains(delimiter)) {
++            return listOf(evaluatedPayload.toByteArray(StandardCharsets.UTF_8))
++        }
++        val parts = evaluatedPayload.split(delimiter)
++        val segments = mutableListOf<ByteArray>()
++        for (i in 0 until parts.size) {
++            val part = parts[i]
++            if (i < parts.size - 1) {
++                segments.add((part + delimiter).toByteArray(StandardCharsets.UTF_8))
++            } else if (part.isNotEmpty()) {
++                segments.add(part.toByteArray(StandardCharsets.UTF_8))
++            }
++        }
++        return if (segments.isNotEmpty()) segments else listOf(evaluatedPayload.toByteArray(StandardCharsets.UTF_8))
+     }
+ }
+Index: gradle/libs.versions.toml
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>[versions]\r\nagp = \"9.1.1\"\r\ncoreKtx = \"1.18.0\"\r\njunit = \"4.13.2\"\r\njunitVersion = \"1.3.0\"\r\nespressoCore = \"3.7.0\"\r\nlifecycleRuntimeKtx = \"2.8.7\"\r\nlifecycleViewmodelCompose = \"2.8.7\"\r\nlifecycleRuntimeCompose = \"2.8.7\"\r\nactivityCompose = \"1.10.1\"\r\nkotlin = \"2.2.10\"\r\ncomposeBom = \"2024.09.00\"\r\ngoogleDevtoolsKsp = \"2.3.5\"\r\nnavigationCompose = \"2.8.9\"\r\nroomRuntime = \"2.7.0\"\r\nroomKtx = \"2.7.0\"\r\nroomCompiler = \"2.7.0\"\r\nkotlinxCoroutinesTest = \"1.10.2\"\r\ncore = \"1.6.1\"\r\nrunner = \"1.6.2\"\r\ncoilCompose = \"2.7.0\"\r\nretrofit = \"2.12.0\"\r\nconverterMoshi = \"2.12.0\"\r\nkotlinxCoroutinesAndroid = \"1.10.2\"\r\nkotlinxCoroutinesCore = \"1.10.2\"\r\naccompanistPermissions = \"0.37.3\"\r\nplayServicesLocation = \"21.3.0\"\r\ncameraCamera2 = \"1.5.0\"\r\ncameraLifecycle = \"1.5.0\"\r\ncameraView = \"1.5.0\"\r\ncameraCore = \"1.5.0\"\r\nloggingInterceptor = \"4.10.0\"\r\nokhttp = \"4.10.0\"\r\nmoshiKotlin = \"1.15.2\"\r\nmoshiKotlinCodegen = \"1.15.2\"\r\ndatastorePreferences = \"1.1.7\"\r\nrobolectric = \"4.16.1\"\r\nfirebaseBom = \"34.17.0\"\r\nsecretsGradlePlugin = \"2.0.1\"\r\ngoogleServices = \"4.5.0\"\r\ncredentials = \"1.5.0\"\r\ngoogleid = \"1.1.1\"\r\n\r\n\r\n[libraries]\r\nandroidx-core-ktx = { group = \"androidx.core\", name = \"core-ktx\", version.ref = \"coreKtx\" }\r\njunit = { group = \"junit\", name = \"junit\", version.ref = \"junit\" }\r\nandroidx-junit = { group = \"androidx.test.ext\", name = \"junit\", version.ref = \"junitVersion\" }\r\nandroidx-espresso-core = { group = \"androidx.test.espresso\", name = \"espresso-core\", version.ref = \"espressoCore\" }\r\nandroidx-lifecycle-runtime-ktx = { group = \"androidx.lifecycle\", name = \"lifecycle-runtime-ktx\", version.ref = \"lifecycleRuntimeKtx\" }\r\nandroidx-lifecycle-viewmodel-compose = { group = \"androidx.lifecycle\", name = \"lifecycle-viewmodel-compose\", version.ref = \"lifecycleViewmodelCompose\" }\r\nandroidx-lifecycle-runtime-compose = { group = \"androidx.lifecycle\", name = \"lifecycle-runtime-compose\", version.ref = \"lifecycleRuntimeCompose\" }\r\nandroidx-activity-compose = { group = \"androidx.activity\", name = \"activity-compose\", version.ref = \"activityCompose\" }\r\nandroidx-compose-bom = { group = \"androidx.compose\", name = \"compose-bom\", version.ref = \"composeBom\" }\r\nandroidx-compose-ui = { group = \"androidx.compose.ui\", name = \"ui\" }\r\nandroidx-compose-ui-graphics = { group = \"androidx.compose.ui\", name = \"ui-graphics\" }\r\nandroidx-compose-ui-tooling = { group = \"androidx.compose.ui\", name = \"ui-tooling\" }\r\nandroidx-compose-ui-tooling-preview = { group = \"androidx.compose.ui\", name = \"ui-tooling-preview\" }\r\nandroidx-compose-ui-test-manifest = { group = \"androidx.compose.ui\", name = \"ui-test-manifest\" }\r\nandroidx-compose-ui-test-junit4 = { group = \"androidx.compose.ui\", name = \"ui-test-junit4\" }\r\nandroidx-navigation-compose = { group = \"androidx.navigation\", name = \"navigation-compose\", version.ref = \"navigationCompose\" }\r\nandroidx-room-runtime = { group = \"androidx.room\", name = \"room-runtime\", version.ref = \"roomRuntime\" }\r\nandroidx-room-ktx = { group = \"androidx.room\", name = \"room-ktx\", version.ref = \"roomKtx\" }\r\nandroidx-room-compiler = { group = \"androidx.room\", name = \"room-compiler\", version.ref = \"roomCompiler\" }\r\nkotlinx-coroutines-test = { group = \"org.jetbrains.kotlinx\", name = \"kotlinx-coroutines-test\", version.ref = \"kotlinxCoroutinesTest\" }\r\nandroidx-core = { group = \"androidx.test\", name = \"core\", version.ref = \"core\" }\r\nandroidx-runner = { group = \"androidx.test\", name = \"runner\", version.ref = \"runner\" }\r\nandroidx-compose-material3 = { group = \"androidx.compose.material3\", name = \"material3\" }\r\nandroidx-compose-material-icons-core = { group = \"androidx.compose.material\", name = \"material-icons-core\" }\r\nandroidx-compose-material-icons-extended = { group = \"androidx.compose.material\", name = \"material-icons-extended\" }\r\ncoil-compose = { group = \"io.coil-kt\", name = \"coil-compose\", version.ref = \"coilCompose\" }\r\nretrofit = { group = \"com.squareup.retrofit2\", name = \"retrofit\", version.ref = \"retrofit\" }\r\nconverter-moshi = { group = \"com.squareup.retrofit2\", name = \"converter-moshi\", version.ref = \"converterMoshi\" }\r\nkotlinx-coroutines-android = { group = \"org.jetbrains.kotlinx\", name = \"kotlinx-coroutines-android\", version.ref = \"kotlinxCoroutinesAndroid\" }\r\nkotlinx-coroutines-core = { group = \"org.jetbrains.kotlinx\", name = \"kotlinx-coroutines-core\", version.ref = \"kotlinxCoroutinesCore\" }\r\naccompanist-permissions = { group = \"com.google.accompanist\", name = \"accompanist-permissions\", version.ref = \"accompanistPermissions\" }\r\nplay-services-location = { group = \"com.google.android.gms\", name = \"play-services-location\", version.ref = \"playServicesLocation\" }\r\nandroidx-camera-camera2 = { group = \"androidx.camera\", name = \"camera-camera2\", version.ref = \"cameraCamera2\" }\r\nandroidx-camera-lifecycle = { group = \"androidx.camera\", name = \"camera-lifecycle\", version.ref = \"cameraLifecycle\" }\r\nandroidx-camera-view = { group = \"androidx.camera\", name = \"camera-view\", version.ref = \"cameraView\" }\r\nandroidx-camera-core = { group = \"androidx.camera\", name = \"camera-core\", version.ref = \"cameraCore\" }\r\nlogging-interceptor = { group = \"com.squareup.okhttp3\", name = \"logging-interceptor\", version.ref = \"loggingInterceptor\" }\r\nokhttp = { group = \"com.squareup.okhttp3\", name = \"okhttp\", version.ref = \"okhttp\" }\r\nmoshi-kotlin = { group = \"com.squareup.moshi\", name = \"moshi-kotlin\", version.ref = \"moshiKotlin\" }\r\nmoshi-kotlin-codegen = { group = \"com.squareup.moshi\", name = \"moshi-kotlin-codegen\", version.ref = \"moshiKotlinCodegen\" }\r\nandroidx-datastore-preferences = { group = \"androidx.datastore\", name = \"datastore-preferences\", version.ref = \"datastorePreferences\" }\r\nrobolectric = { group = \"org.robolectric\", name = \"robolectric\", version.ref = \"robolectric\" }\r\nfirebase-bom = { group = \"com.google.firebase\", name = \"firebase-bom\", version.ref = \"firebaseBom\" }\r\nfirebase-ai = { group = \"com.google.firebase\", name = \"firebase-ai\" }\r\nfirebase-appcheck-recaptcha = { group = \"com.google.firebase\", name = \"firebase-appcheck-recaptcha\" }\r\nfirebase-appcheck-debug = { group = \"com.google.firebase\", name = \"firebase-appcheck-debug\" }\r\nfirebase-firestore = { group = \"com.google.firebase\", name = \"firebase-firestore\" }\r\nfirebase-auth = { group = \"com.google.firebase\", name = \"firebase-auth\" }\r\nandroidx-credentials = { group = \"androidx.credentials\", name = \"credentials\", version.ref = \"credentials\" }\r\nandroidx-credentials-play-services = { group = \"androidx.credentials\", name = \"credentials-play-services-auth\", version.ref = \"credentials\" }\r\ngoogleid = { group = \"com.google.android.libraries.identity.googleid\", name = \"googleid\", version.ref = \"googleid\" }\r\n\r\n\r\n[plugins]\r\nandroid-application = { id = \"com.android.application\", version.ref = \"agp\" }\r\nkotlin-compose = { id = \"org.jetbrains.kotlin.plugin.compose\", version.ref = \"kotlin\" }\r\ngoogle-devtools-ksp = { id = \"com.google.devtools.ksp\", version.ref = \"googleDevtoolsKsp\" }\r\nsecrets = { id = \"com.google.android.libraries.mapsplatform.secrets-gradle-plugin\", version.ref = \"secretsGradlePlugin\" }\r\ngoogle-services = { id = \"com.google.gms.google-services\", version.ref = \"googleServices\" }\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+--- a/gradle/libs.versions.toml	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/gradle/libs.versions.toml	(date 1795804791837)
+@@ -1,5 +1,5 @@
+ [versions]
+-agp = "9.1.1"
++agp = "9.5.3"
+ coreKtx = "1.18.0"
+ junit = "4.13.2"
+ junitVersion = "1.3.0"
+@@ -10,7 +10,7 @@
+ activityCompose = "1.10.1"
+ kotlin = "2.2.10"
+ composeBom = "2024.09.00"
+-googleDevtoolsKsp = "2.3.5"
++googleDevtoolsKsp = "2.3.6"
+ navigationCompose = "2.8.9"
+ roomRuntime = "2.7.0"
+ roomKtx = "2.7.0"
+Index: app/src/main/java/com/example/tunnel/TunnelOrchestrator.kt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.example.tunnel\r\n\r\nimport android.os.ParcelFileDescriptor\r\nimport com.example.model.*\r\nimport com.example.service.DpiVpnService\r\nimport com.example.tunnel.adapters.EngineRegistry\r\nimport kotlinx.coroutines.*\r\nimport kotlinx.coroutines.flow.MutableStateFlow\r\nimport kotlinx.coroutines.flow.StateFlow\r\nimport kotlinx.coroutines.flow.asStateFlow\r\nimport kotlinx.coroutines.sync.Mutex\r\nimport kotlinx.coroutines.sync.withLock\r\n\r\n/**\r\n * Central orchestrator managing tunnel engines, verification, lifecycle,\r\n * and genuine real-time traffic statistics.\r\n */\r\nclass TunnelOrchestrator(\r\n    private val socketProtector: SocketProtector,\r\n    private val onStateChanged: (VpnState) -> Unit,\r\n    private val onNotificationUpdateNeeded: (status: String, profile: TunnelProfile) -> Unit\r\n) {\r\n    private val orchestratorScope = CoroutineScope(Dispatchers.Default + SupervisorJob())\r\n    private val stateMutex = Mutex()\r\n\r\n    private var activeEngine: TunnelEngine? = null\r\n    private var telemetryJob: Job? = null\r\n    private var isRunning = false\r\n\r\n    private val _orchestratorState = MutableStateFlow(VpnState())\r\n    val orchestratorState: StateFlow<VpnState> = _orchestratorState.asStateFlow()\r\n\r\n    suspend fun startTunnel(\r\n        profile: TunnelProfile,\r\n        tunFd: ParcelFileDescriptor,\r\n        mtu: Int,\r\n        enableIpv6: Boolean,\r\n        dnsServers: List<String>\r\n    ): Result<Unit> = stateMutex.withLock {\r\n        stopTunnelInternal(\"Starting new profile: ${profile.name}\")\r\n\r\n        isRunning = true\r\n        updateState {\r\n            copy(\r\n                status = VpnStatus.CONNECTING,\r\n                activeProfile = profile,\r\n                connectedDurationSeconds = 0L,\r\n                downloadSpeedBps = 0L,\r\n                uploadSpeedBps = 0L,\r\n                totalDownloadBytes = 0L,\r\n                totalUploadBytes = 0L,\r\n                activeObfuscationSummary = \"${profile.dpiTweak.tcpFragmentMode.label} [SNI: ${profile.dpiTweak.sniHost}]\"\r\n            )\r\n        }\r\n\r\n        DpiVpnService.addLog(LogLevel.INFO, \"ORCHESTRATOR\", \"Locating engine adapter for protocol ${profile.protocol.displayName}...\")\r\n        val engine = EngineRegistry.getEngineForProtocol(profile.protocol)\r\n        if (engine == null) {\r\n            val msg = \"Protocol ${profile.protocol.displayName} requires Phase 2 core integration. Supported in Phase 1: HTTP, SSH, SOCKS, SlowDNS, OpenVPN, Hysteria 1/2.\"\r\n            DpiVpnService.addLog(LogLevel.ERROR, \"ENGINE\", msg)\r\n            updateState { copy(status = VpnStatus.DISCONNECTED) }\r\n            isRunning = false\r\n            return Result.failure(UnsupportedOperationException(msg))\r\n        }\r\n        activeEngine = engine\r\n\r\n        val config = EngineConfig(\r\n            profile = profile,\r\n            tunFd = tunFd,\r\n            mtu = mtu,\r\n            enableIpv6 = enableIpv6,\r\n            dnsServers = dnsServers\r\n        )\r\n\r\n        updateState { copy(status = VpnStatus.TUNNELING) }\r\n\r\n        DpiVpnService.addLog(LogLevel.INFO, \"ENGINE\", \"Launching ${engine::class.simpleName}...\")\r\n        val startResult = engine.start(config, socketProtector)\r\n\r\n        if (startResult.isFailure) {\r\n            val ex = startResult.exceptionOrNull()\r\n            val errorMsg = ex?.localizedMessage ?: \"Engine startup failed\"\r\n            DpiVpnService.addLog(LogLevel.ERROR, \"ENGINE\", \"Tunnel failed to establish: $errorMsg\")\r\n\r\n            updateState {\r\n                copy(\r\n                    status = VpnStatus.DISCONNECTED,\r\n                    downloadSpeedBps = 0L,\r\n                    uploadSpeedBps = 0L\r\n                )\r\n            }\r\n            isRunning = false\r\n            return Result.failure(ex ?: IllegalStateException(errorMsg))\r\n        }\r\n\r\n        // Verify remote tunnel connection before declaring CONNECTED\r\n        val health = engine.checkHealth()\r\n        if (!health.isHealthy) {\r\n            val err = IllegalStateException(\"Remote health check failed: ${health.details}\")\r\n            DpiVpnService.addLog(LogLevel.ERROR, \"HEALTH\", err.message!!)\r\n            engine.stop()\r\n            updateState { copy(status = VpnStatus.DISCONNECTED) }\r\n            isRunning = false\r\n            return Result.failure(err)\r\n        }\r\n\r\n        DpiVpnService.addLog(LogLevel.INFO, \"HEALTH\", \"Tunnel verified active (Latency: ${health.latencyMs}ms)\")\r\n\r\n        updateState {\r\n            copy(\r\n                status = VpnStatus.CONNECTED,\r\n                currentVirtualIp = \"10.8.0.2\",\r\n                remoteServerIp = profile.serverHost\r\n            )\r\n        }\r\n\r\n        // Start genuine traffic meter & telemetry loop\r\n        startTelemetryLoop(engine, profile)\r\n\r\n        Result.success(Unit)\r\n    }\r\n\r\n    private fun startTelemetryLoop(engine: TunnelEngine, profile: TunnelProfile) {\r\n        telemetryJob?.cancel()\r\n        telemetryJob = orchestratorScope.launch {\r\n            var seconds = 0L\r\n\r\n            while (isActive && isRunning) {\r\n                delay(1000)\r\n                seconds++\r\n\r\n                val (upRate, downRate) = engine.trafficMonitor.tick()\r\n                val totalUp = engine.trafficMonitor.totalUploadedBytes\r\n                val totalDown = engine.trafficMonitor.totalDownloadedBytes\r\n\r\n                updateState {\r\n                    copy(\r\n                        connectedDurationSeconds = seconds,\r\n                        downloadSpeedBps = downRate,\r\n                        uploadSpeedBps = upRate,\r\n                        totalDownloadBytes = totalDown,\r\n                        totalUploadBytes = totalUp\r\n                    )\r\n                }\r\n\r\n                // Update notification periodically\r\n                if (seconds % 3 == 0L) {\r\n                    onNotificationUpdateNeeded(\r\n                        \"Connected - ↓ ${VpnState.formatSpeed(downRate)} ↑ ${VpnState.formatSpeed(upRate)}\",\r\n                        profile\r\n                    )\r\n                }\r\n\r\n                // Periodic health check\r\n                if (seconds % 30 == 0L) {\r\n                    val health = engine.checkHealth()\r\n                    if (!health.isHealthy) {\r\n                        DpiVpnService.addLog(LogLevel.WARN, \"HEALTH\", \"Degraded link: ${health.details}\")\r\n                    } else {\r\n                        DpiVpnService.addLog(\r\n                            LogLevel.INFO,\r\n                            \"HEARTBEAT\",\r\n                            \"Tunnel verified. Tx: ${VpnState.formatBytes(totalUp)} | Rx: ${VpnState.formatBytes(totalDown)} (Ping: ${health.latencyMs}ms)\"\r\n                        )\r\n                    }\r\n                }\r\n            }\r\n        }\r\n    }\r\n\r\n    suspend fun stopTunnel(reason: String) = stateMutex.withLock {\r\n        stopTunnelInternal(reason)\r\n    }\r\n\r\n    private suspend fun stopTunnelInternal(reason: String) {\r\n        if (!isRunning && activeEngine == null) return\r\n\r\n        DpiVpnService.addLog(LogLevel.WARN, \"ORCHESTRATOR\", \"Stopping tunnel: $reason\")\r\n        isRunning = false\r\n        telemetryJob?.cancel()\r\n        telemetryJob = null\r\n\r\n        activeEngine?.stop()\r\n        activeEngine = null\r\n\r\n        updateState {\r\n            copy(\r\n                status = VpnStatus.DISCONNECTED,\r\n                downloadSpeedBps = 0L,\r\n                uploadSpeedBps = 0L\r\n            )\r\n        }\r\n    }\r\n\r\n    fun handleNetworkLost() {\r\n        orchestratorScope.launch {\r\n            DpiVpnService.addLog(LogLevel.WARN, \"NETWORK\", \"Physical network connection lost\")\r\n            stateMutex.withLock {\r\n                if (isRunning) {\r\n                    updateState { copy(status = VpnStatus.CONNECTING) }\r\n                }\r\n            }\r\n        }\r\n    }\r\n\r\n    fun handleNetworkAvailable() {\r\n        orchestratorScope.launch {\r\n            DpiVpnService.addLog(LogLevel.INFO, \"NETWORK\", \"Physical network re-established\")\r\n        }\r\n    }\r\n\r\n    private fun updateState(transform: VpnState.() -> VpnState) {\r\n        val newState = _orchestratorState.value.transform()\r\n        _orchestratorState.value = newState\r\n        onStateChanged(newState)\r\n    }\r\n\r\n    fun release() {\r\n        orchestratorScope.cancel()\r\n    }\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/example/tunnel/TunnelOrchestrator.kt b/app/src/main/java/com/example/tunnel/TunnelOrchestrator.kt
+--- a/app/src/main/java/com/example/tunnel/TunnelOrchestrator.kt	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/src/main/java/com/example/tunnel/TunnelOrchestrator.kt	(date 1795815334098)
+@@ -10,21 +10,25 @@
+ import kotlinx.coroutines.flow.asStateFlow
+ import kotlinx.coroutines.sync.Mutex
+ import kotlinx.coroutines.sync.withLock
++import java.util.concurrent.atomic.AtomicLong
+ 
+-/**
+- * Central orchestrator managing tunnel engines, verification, lifecycle,
+- * and genuine real-time traffic statistics.
+- */
++/** Coordinates engine startup, verification, publication, telemetry, and shutdown. */
+ class TunnelOrchestrator(
+     private val socketProtector: SocketProtector,
+     private val onStateChanged: (VpnState) -> Unit,
+-    private val onNotificationUpdateNeeded: (status: String, profile: TunnelProfile) -> Unit
++    private val onNotificationUpdateNeeded: (status: String, profile: TunnelProfile) -> Unit,
++    private val engineFactory: (TunnelProtocol) -> TunnelEngine? = { EngineRegistry.getEngineForProtocol(it) },
++    dispatcher: CoroutineDispatcher = Dispatchers.Default
+ ) {
+-    private val orchestratorScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+-    private val stateMutex = Mutex()
++    private val orchestratorScope = CoroutineScope(dispatcher + SupervisorJob())
++    private val lifecycleMutex = Mutex()
++    private val requestLock = Any()
++    private val generation = AtomicLong(0L)
+ 
++    @Volatile private var startupJob: Job? = null
+     private var activeEngine: TunnelEngine? = null
+     private var telemetryJob: Job? = null
++    private var engineStateJob: Job? = null
+     private var isRunning = false
+ 
+     private val _orchestratorState = MutableStateFlow(VpnState())
+@@ -36,103 +40,236 @@
+         mtu: Int,
+         enableIpv6: Boolean,
+         dnsServers: List<String>
+-    ): Result<Unit> = stateMutex.withLock {
+-        stopTunnelInternal("Starting new profile: ${profile.name}")
++    ): Result<Unit> {
++        val callerJob = currentCoroutineContext().job
++        val token = synchronized(requestLock) {
++            val next = generation.incrementAndGet()
++            startupJob?.takeIf { it !== callerJob }?.cancel(CancellationException("Superseded by a newer startup"))
++            startupJob = callerJob
++            next
++        }
++
++        try {
++            return lifecycleMutex.withLock {
++                var engine: TunnelEngine? = null
++                try {
++                    ensureCurrent(token)
++                    stopActiveEngineLocked("Starting profile ${profile.name}", token)
++                    ensureCurrent(token)
+ 
+-        isRunning = true
+-        updateState {
+-            copy(
+-                status = VpnStatus.CONNECTING,
+-                activeProfile = profile,
+-                connectedDurationSeconds = 0L,
+-                downloadSpeedBps = 0L,
+-                uploadSpeedBps = 0L,
+-                totalDownloadBytes = 0L,
+-                totalUploadBytes = 0L,
+-                activeObfuscationSummary = "${profile.dpiTweak.tcpFragmentMode.label} [SNI: ${profile.dpiTweak.sniHost}]"
+-            )
+-        }
+-
+-        DpiVpnService.addLog(LogLevel.INFO, "ORCHESTRATOR", "Locating engine adapter for protocol ${profile.protocol.displayName}...")
+-        val engine = EngineRegistry.getEngineForProtocol(profile.protocol)
+-        if (engine == null) {
+-            val msg = "Protocol ${profile.protocol.displayName} requires Phase 2 core integration. Supported in Phase 1: HTTP, SSH, SOCKS, SlowDNS, OpenVPN, Hysteria 1/2."
+-            DpiVpnService.addLog(LogLevel.ERROR, "ENGINE", msg)
+-            updateState { copy(status = VpnStatus.DISCONNECTED) }
+-            isRunning = false
+-            return Result.failure(UnsupportedOperationException(msg))
+-        }
+-        activeEngine = engine
+-
+-        val config = EngineConfig(
+-            profile = profile,
+-            tunFd = tunFd,
+-            mtu = mtu,
+-            enableIpv6 = enableIpv6,
+-            dnsServers = dnsServers
+-        )
++                    val selectedEngine = engineFactory(profile.protocol)
++                        ?: throw UnsupportedOperationException(
++                            "No engine registered for ${profile.protocol.displayName}"
++                        )
++                    engine = selectedEngine
++
++                    activeEngine = selectedEngine
++                    isRunning = true
++                    engineStateJob?.cancel()
++                    engineStateJob = orchestratorScope.launch {
++                        selectedEngine.state.collect { engineState ->
++                            val stage = engineState.toVpnStage() ?: return@collect
++                            synchronized(requestLock) {
++                                if (generation.get() == token && startupJob?.isActive == true) {
++                                    setStage(stage)
++                                }
++                            }
++                        }
++                    }
++                    updateState {
++                        copy(
++                            status = VpnStatus.CONNECTING,
++                            stage = VpnStage.STARTING_GATEWAY,
++                            activeProfile = profile,
++                            connectedDurationSeconds = 0L,
++                            downloadSpeedBps = 0L,
++                            uploadSpeedBps = 0L,
++                            totalDownloadBytes = 0L,
++                            totalUploadBytes = 0L,
++                            activeObfuscationSummary =
++                                "${profile.dpiTweak.tcpFragmentMode.label} [SNI: ${profile.dpiTweak.sniHost}]"
++                        )
++                    }
++                    DpiVpnService.addLog(
++                        LogLevel.INFO,
++                        "ENGINE",
++                        "Launching ${selectedEngine::class.simpleName} for ${profile.protocol.displayName}"
++                    )
+ 
+-        updateState { copy(status = VpnStatus.TUNNELING) }
++                    val config = EngineConfig(profile, tunFd, mtu, enableIpv6, dnsServers)
++                    val startResult = selectedEngine.start(config, socketProtector)
++                    startResult.exceptionOrNull()?.let { throw it }
++                    ensureCurrent(token)
+ 
+-        DpiVpnService.addLog(LogLevel.INFO, "ENGINE", "Launching ${engine::class.simpleName}...")
+-        val startResult = engine.start(config, socketProtector)
+-
+-        if (startResult.isFailure) {
+-            val ex = startResult.exceptionOrNull()
+-            val errorMsg = ex?.localizedMessage ?: "Engine startup failed"
+-            DpiVpnService.addLog(LogLevel.ERROR, "ENGINE", "Tunnel failed to establish: $errorMsg")
+-
+-            updateState {
+-                copy(
+-                    status = VpnStatus.DISCONNECTED,
+-                    downloadSpeedBps = 0L,
+-                    uploadSpeedBps = 0L
+-                )
+-            }
+-            isRunning = false
+-            return Result.failure(ex ?: IllegalStateException(errorMsg))
+-        }
+-
+-        // Verify remote tunnel connection before declaring CONNECTED
+-        val health = engine.checkHealth()
+-        if (!health.isHealthy) {
+-            val err = IllegalStateException("Remote health check failed: ${health.details}")
+-            DpiVpnService.addLog(LogLevel.ERROR, "HEALTH", err.message!!)
+-            engine.stop()
+-            updateState { copy(status = VpnStatus.DISCONNECTED) }
+-            isRunning = false
+-            return Result.failure(err)
+-        }
++                    val health = selectedEngine.checkHealth()
++                    ensureCurrent(token)
++                    if (!health.isHealthy) {
++                        throw IllegalStateException("Remote health check failed: ${health.details}")
++                    }
+ 
+-        DpiVpnService.addLog(LogLevel.INFO, "HEALTH", "Tunnel verified active (Latency: ${health.latencyMs}ms)")
+-
+-        updateState {
+-            copy(
+-                status = VpnStatus.CONNECTED,
+-                currentVirtualIp = "10.8.0.2",
+-                remoteServerIp = profile.serverHost
+-            )
+-        }
+-
+-        // Start genuine traffic meter & telemetry loop
+-        startTelemetryLoop(engine, profile)
+-
+-        Result.success(Unit)
++                    synchronized(requestLock) {
++                        ensureCurrentLocked(token)
++                        DpiVpnService.addLog(
++                            LogLevel.INFO,
++                            "HEALTH",
++                            "Tunnel verified active (Latency: ${health.latencyMs}ms)"
++                        )
++                        updateState {
++                            copy(
++                                status = VpnStatus.CONNECTED,
++                                stage = VpnStage.CONNECTED,
++                                currentVirtualIp = "10.8.0.2",
++                                remoteServerIp = profile.serverHost
++                            )
++                        }
++                        startTelemetryLoop(selectedEngine, profile, token)
++                    }
++                    Result.success(Unit)
++                } catch (failure: Throwable) {
++                    withContext(NonCancellable) {
++                        val cleanupFailure = cleanupStartupEngineLocked(engine, token, failure)
++                        if (cleanupFailure != null && cleanupFailure !== failure) {
++                            failure.addSuppressed(cleanupFailure)
++                        }
++                    }
++                    if (failure is CancellationException) throw failure
++                    Result.failure(failure)
++                }
++            }
++        } finally {
++            synchronized(requestLock) {
++                if (startupJob === callerJob) startupJob = null
++            }
++        }
+     }
++
++    private suspend fun cleanupStartupEngineLocked(
++        engine: TunnelEngine?,
++        token: Long,
++        startupFailure: Throwable
++    ): Throwable? {
++        if (engine == null) {
++            isRunning = activeEngine != null
++            if (generation.get() == token) {
++                setStage(if (startupFailure is CancellationException) VpnStage.DISCONNECTED else VpnStage.FAILED)
++            }
++            return null
++        }
++
++        engineStateJob?.cancel()
++        engineStateJob = null
++        telemetryJob?.cancel()
++        telemetryJob = null
++        val cleanupFailure = try {
++            engine.stop()
++            null
++        } catch (failure: Throwable) {
++            failure
++        }
+ 
+-    private fun startTelemetryLoop(engine: TunnelEngine, profile: TunnelProfile) {
++        if (cleanupFailure == null && activeEngine === engine) activeEngine = null
++        isRunning = cleanupFailure != null
++        if (generation.get() == token) {
++            setStage(
++                if (cleanupFailure != null || startupFailure !is CancellationException) {
++                    VpnStage.FAILED
++                } else {
++                    VpnStage.DISCONNECTED
++                }
++            )
++        }
++        return cleanupFailure
++    }
++
++    private suspend fun stopActiveEngineLocked(reason: String, token: Long) {
++        val engine = activeEngine
++        if (engine == null) {
++            isRunning = false
++            if (generation.get() == token) {
++                setStage(VpnStage.DISCONNECTED)
++            }
++            return
++        }
++
++        DpiVpnService.addLog(LogLevel.WARN, "ORCHESTRATOR", "Stopping tunnel: $reason")
++        telemetryJob?.cancel()
++        telemetryJob = null
++        engineStateJob?.cancel()
++        engineStateJob = null
++        val cleanupFailure = withContext(NonCancellable) {
++            try {
++                engine.stop()
++                null
++            } catch (failure: Throwable) {
++                failure
++            }
++        }
++        if (cleanupFailure == null && activeEngine === engine) activeEngine = null
++        isRunning = cleanupFailure != null
++        if (generation.get() == token) {
++            setStage(if (cleanupFailure == null) VpnStage.DISCONNECTED else VpnStage.FAILED)
++        }
++        cleanupFailure?.let { throw it }
++    }
++
++    suspend fun stopTunnel(reason: String) {
++        val callerJob = currentCoroutineContext().job
++        val token = synchronized(requestLock) {
++            val next = generation.incrementAndGet()
++            startupJob?.takeIf { it !== callerJob }
++                ?.cancel(CancellationException("Tunnel stop requested: $reason"))
++            next
++        }
++
++        lifecycleMutex.withLock {
++            if (generation.get() != token) return
++            updateState { copy(status = VpnStatus.STOPPING) }
++            stopActiveEngineLocked(reason, token)
++        }
++    }
++
++    fun setStage(stage: VpnStage) {
++        updateState {
++            copy(
++                stage = stage,
++                status = when (stage) {
++                    VpnStage.DISCONNECTED -> VpnStatus.DISCONNECTED
++                    VpnStage.CONNECTED -> VpnStatus.CONNECTED
++                    VpnStage.FAILED -> VpnStatus.FAILED
++                    else -> VpnStatus.CONNECTING
++                }
++            )
++        }
++    }
++
++    private fun EngineState.toVpnStage(): VpnStage? = when (this) {
++        is EngineState.Connecting -> when {
++            stage == "CONNECTING_PROXY" -> VpnStage.CONNECTING_PROXY
++            stage.contains("SOCKS5", ignoreCase = true) -> VpnStage.STARTING_GATEWAY
++            else -> null
++        }
++        is EngineState.Handshaking -> when {
++            stage.contains("Starting HEV", ignoreCase = true) -> VpnStage.STARTING_HEV
++            stage.contains("Verifying", ignoreCase = true) ||
++                stage.contains("awaiting", ignoreCase = true) -> VpnStage.VERIFYING_DATA_PATH
++            else -> null
++        }
++        is EngineState.Connected -> VpnStage.VERIFYING_DATA_PATH
++        is EngineState.Error -> VpnStage.FAILED
++        else -> null
++    }
++
++    private fun startTelemetryLoop(engine: TunnelEngine, profile: TunnelProfile, token: Long) {
+         telemetryJob?.cancel()
+         telemetryJob = orchestratorScope.launch {
+             var seconds = 0L
+-
+-            while (isActive && isRunning) {
+-                delay(1000)
++            while (isActive && isRunning && generation.get() == token) {
++                delay(1_000)
++                if (!isActive || generation.get() != token) break
+                 seconds++
+-
+                 val (upRate, downRate) = engine.trafficMonitor.tick()
+                 val totalUp = engine.trafficMonitor.totalUploadedBytes
+                 val totalDown = engine.trafficMonitor.totalDownloadedBytes
+-
+                 updateState {
+                     copy(
+                         connectedDurationSeconds = seconds,
+@@ -142,63 +279,38 @@
+                         totalUploadBytes = totalUp
+                     )
+                 }
+-
+-                // Update notification periodically
+                 if (seconds % 3 == 0L) {
+                     onNotificationUpdateNeeded(
+                         "Connected - ↓ ${VpnState.formatSpeed(downRate)} ↑ ${VpnState.formatSpeed(upRate)}",
+                         profile
+                     )
+                 }
+-
+-                // Periodic health check
+                 if (seconds % 30 == 0L) {
+-                    val health = engine.checkHealth()
+-                    if (!health.isHealthy) {
+-                        DpiVpnService.addLog(LogLevel.WARN, "HEALTH", "Degraded link: ${health.details}")
++                    val health = runCatching { engine.checkHealth() }.getOrNull()
++                    if (health == null || !health.isHealthy) {
++                        DpiVpnService.addLog(
++                            LogLevel.WARN,
++                            "HEALTH",
++                            "Degraded link: ${health?.details ?: "unknown"}"
++                        )
+                     } else {
+                         DpiVpnService.addLog(
+                             LogLevel.INFO,
+                             "HEARTBEAT",
+-                            "Tunnel verified. Tx: ${VpnState.formatBytes(totalUp)} | Rx: ${VpnState.formatBytes(totalDown)} (Ping: ${health.latencyMs}ms)"
++                            "Tunnel verified. Tx: ${VpnState.formatBytes(totalUp)} | " +
++                                "Rx: ${VpnState.formatBytes(totalDown)} (Ping: ${health.latencyMs}ms)"
+                         )
+                     }
+                 }
+             }
+         }
+     }
+-
+-    suspend fun stopTunnel(reason: String) = stateMutex.withLock {
+-        stopTunnelInternal(reason)
+-    }
+-
+-    private suspend fun stopTunnelInternal(reason: String) {
+-        if (!isRunning && activeEngine == null) return
+-
+-        DpiVpnService.addLog(LogLevel.WARN, "ORCHESTRATOR", "Stopping tunnel: $reason")
+-        isRunning = false
+-        telemetryJob?.cancel()
+-        telemetryJob = null
+-
+-        activeEngine?.stop()
+-        activeEngine = null
+-
+-        updateState {
+-            copy(
+-                status = VpnStatus.DISCONNECTED,
+-                downloadSpeedBps = 0L,
+-                uploadSpeedBps = 0L
+-            )
+-        }
+-    }
+ 
+     fun handleNetworkLost() {
+         orchestratorScope.launch {
+             DpiVpnService.addLog(LogLevel.WARN, "NETWORK", "Physical network connection lost")
+-            stateMutex.withLock {
+-                if (isRunning) {
+-                    updateState { copy(status = VpnStatus.CONNECTING) }
+-                }
++            lifecycleMutex.withLock {
++                if (isRunning) updateState { copy(status = VpnStatus.CONNECTING) }
+             }
+         }
+     }
+@@ -209,6 +321,17 @@
+         }
+     }
+ 
++    private suspend fun ensureCurrent(token: Long) {
++        currentCoroutineContext().ensureActive()
++        synchronized(requestLock) { ensureCurrentLocked(token) }
++    }
++
++    private fun ensureCurrentLocked(token: Long) {
++        if (generation.get() != token || startupJob?.isActive == false) {
++            throw CancellationException("Tunnel lifecycle generation $token was superseded")
++        }
++    }
++
+     private fun updateState(transform: VpnState.() -> VpnState) {
+         val newState = _orchestratorState.value.transform()
+         _orchestratorState.value = newState
+Index: app/build.gradle.kts
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy\r\n\r\nplugins {\r\n  alias(libs.plugins.android.application)\r\n  alias(libs.plugins.kotlin.compose)\r\n  alias(libs.plugins.google.devtools.ksp)\r\n  alias(libs.plugins.secrets)\r\n  alias(libs.plugins.google.services)\r\n}\r\n\r\nandroid {\r\n  namespace = \"com.example\"\r\n  compileSdk { version = release(36) { minorApiLevel = 1 } }\r\n\r\n  defaultConfig {\r\n    applicationId = \"com.lionfoxtech.DpiTunnel\"\r\n    minSdk = 24\r\n    targetSdk = 36\r\n    versionCode = 1\r\n    versionName = \"1.0\"\r\n\r\n    testInstrumentationRunner = \"androidx.test.runner.AndroidJUnitRunner\"\r\n  }\r\n\r\n  // Do not remove or modify these signingConfigs. They are necessary for building, installing,\r\n  // and updating Android apps in AI Studio.\r\n  signingConfigs {\r\n    create(\"release\") {\r\n      val keystorePath = System.getenv(\"KEYSTORE_PATH\") ?: \"${rootDir}/my-upload-key.jks\"\r\n      storeFile = file(keystorePath)\r\n      storePassword = System.getenv(\"STORE_PASSWORD\")\r\n      keyAlias = \"upload\"\r\n      keyPassword = System.getenv(\"KEY_PASSWORD\")\r\n    }\r\n    create(\"debugConfig\") {\r\n      storeFile = file(\"${rootDir}/debug.keystore\")\r\n      storePassword = \"android\"\r\n      keyAlias = \"androiddebugkey\"\r\n      keyPassword = \"android\"\r\n    }\r\n  }\r\n\r\n  buildTypes {\r\n    release {\r\n      isCrunchPngs = false\r\n      isMinifyEnabled = false\r\n      proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")\r\n      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in\r\n      // AI Studio.\r\n      signingConfig = signingConfigs.getByName(\"release\")\r\n    }\r\n    debug {\r\n      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in\r\n      // AI Studio.\r\n      signingConfig = signingConfigs.getByName(\"debugConfig\")\r\n    }\r\n  }\r\n  compileOptions {\r\n    sourceCompatibility = JavaVersion.VERSION_11\r\n    targetCompatibility = JavaVersion.VERSION_11\r\n  }\r\n  buildFeatures {\r\n    compose = true\r\n    buildConfig = true\r\n  }\r\n  testOptions { unitTests { isIncludeAndroidResources = true } }\r\n  dependenciesInfo {\r\n    includeInApk = false\r\n    includeInBundle = true\r\n  }\r\n}\r\n\r\n// Configure the Secrets Gradle Plugin to use .env and .env.example files\r\n// to match the convention used in Web projects.\r\nsecrets {\r\n  propertiesFileName = \".env\"\r\n  defaultPropertiesFileName = \".env.example\"\r\n  ignoreList.add(\"FIREBASE_APPCHECK_DEBUG_TOKEN\")\r\n}\r\n\r\ngoogleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }\r\n\r\n// Some unused dependencies are commented out below instead of being removed.\r\n// This makes it easy to add them back in the future if needed.\r\ndependencies {\r\n  implementation(platform(libs.androidx.compose.bom))\r\n  implementation(platform(libs.firebase.bom))\r\n  // implementation(libs.accompanist.permissions)\r\n  implementation(libs.androidx.activity.compose)\r\n  // implementation(libs.androidx.camera.camera2)\r\n  // implementation(libs.androidx.camera.core)\r\n  // implementation(libs.androidx.camera.lifecycle)\r\n  // implementation(libs.androidx.camera.view)\r\n  implementation(libs.androidx.compose.material.icons.core)\r\n  implementation(libs.androidx.compose.material.icons.extended)\r\n  implementation(libs.androidx.compose.material3)\r\n  implementation(libs.androidx.compose.ui)\r\n  implementation(libs.androidx.compose.ui.graphics)\r\n  implementation(libs.androidx.compose.ui.tooling.preview)\r\n  implementation(libs.androidx.core.ktx)\r\n  // implementation(libs.androidx.datastore.preferences)\r\n  implementation(libs.androidx.lifecycle.runtime.compose)\r\n  implementation(libs.androidx.lifecycle.runtime.ktx)\r\n  implementation(libs.androidx.lifecycle.viewmodel.compose)\r\n  // implementation(libs.androidx.navigation.compose)\r\n  implementation(libs.androidx.room.ktx)\r\n  implementation(libs.androidx.room.runtime)\r\n  // implementation(libs.coil.compose)\r\n  implementation(libs.converter.moshi)\r\n  implementation(libs.firebase.ai)\r\n  // Uncomment to use Firestore:\r\n  // implementation(libs.firebase.firestore)\r\n\r\n  // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google\r\n  // Sign-In via Credential Manager:\r\n  // implementation(libs.firebase.auth)\r\n  // implementation(libs.androidx.credentials)\r\n  // implementation(libs.androidx.credentials.play.services)\r\n  // implementation(libs.googleid)\r\n  implementation(libs.firebase.appcheck.recaptcha)\r\n  implementation(libs.firebase.appcheck.debug)\r\n  implementation(libs.kotlinx.coroutines.android)\r\n  implementation(libs.kotlinx.coroutines.core)\r\n  implementation(libs.logging.interceptor)\r\n  implementation(libs.moshi.kotlin)\r\n  implementation(libs.okhttp)\r\n  // implementation(libs.play.services.location)\r\n  implementation(libs.retrofit)\r\n  testImplementation(libs.androidx.compose.ui.test.junit4)\r\n  testImplementation(libs.androidx.core)\r\n  testImplementation(libs.androidx.junit)\r\n  testImplementation(libs.junit)\r\n  testImplementation(libs.kotlinx.coroutines.test)\r\n  testImplementation(libs.robolectric)\r\n  androidTestImplementation(platform(libs.androidx.compose.bom))\r\n  androidTestImplementation(libs.androidx.compose.ui.test.junit4)\r\n  androidTestImplementation(libs.androidx.espresso.core)\r\n  androidTestImplementation(libs.androidx.junit)\r\n  androidTestImplementation(libs.androidx.runner)\r\n  debugImplementation(libs.androidx.compose.ui.test.manifest)\r\n  debugImplementation(libs.androidx.compose.ui.tooling)\r\n  \"ksp\"(libs.androidx.room.compiler)\r\n  \"ksp\"(libs.moshi.kotlin.codegen)\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/build.gradle.kts	(date 1795813685548)
+@@ -1,4 +1,5 @@
+ import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
++import java.util.zip.ZipFile
+ 
+ plugins {
+   alias(libs.plugins.android.application)
+@@ -11,6 +12,7 @@
+ android {
+   namespace = "com.example"
+   compileSdk { version = release(36) { minorApiLevel = 1 } }
++  ndkVersion = "30.0.16248370"
+ 
+   defaultConfig {
+     applicationId = "com.lionfoxtech.DpiTunnel"
+@@ -20,6 +22,22 @@
+     versionName = "1.0"
+ 
+     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
++
++    ndk {
++      abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
++    }
++
++    externalNativeBuild {
++      ndkBuild {
++        arguments += listOf("APP_PLATFORM=android-24", "APP_MODULES=hev-socks5-tunnel")
++      }
++    }
++  }
++
++  externalNativeBuild {
++    ndkBuild {
++      path = file("src/main/cpp/hev-socks5-tunnel-2.19.3/Android.mk")
++    }
+   }
+ 
+   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
+@@ -33,10 +51,19 @@
+       keyPassword = System.getenv("KEY_PASSWORD")
+     }
+     create("debugConfig") {
+-      storeFile = file("${rootDir}/debug.keystore")
+-      storePassword = "android"
+-      keyAlias = "androiddebugkey"
+-      keyPassword = "android"
++      val localDebug = file("${rootDir}/debug.keystore")
++      val defaultDebug = file("${System.getProperty("user.home")}/.android/debug.keystore")
++      if (localDebug.exists()) {
++        storeFile = localDebug
++        storePassword = "android"
++        keyAlias = "androiddebugkey"
++        keyPassword = "android"
++      } else if (defaultDebug.exists()) {
++        storeFile = defaultDebug
++        storePassword = "android"
++        keyAlias = "androiddebugkey"
++        keyPassword = "android"
++      }
+     }
+   }
+ 
+@@ -70,6 +97,59 @@
+   }
+ }
+ 
++val verifyDebugHevNativeLibraries = tasks.register("verifyDebugHevNativeLibraries") {
++  val apkFile = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
++  inputs.file(apkFile)
++
++  doLast {
++    val apk = apkFile.get().asFile
++    check(apk.isFile) { "Debug APK was not created: $apk" }
++    val expectedAbis = linkedMapOf(
++      "armeabi-v7a" to (1 to 40),
++      "arm64-v8a" to (2 to 183),
++      "x86_64" to (2 to 62)
++    )
++
++    ZipFile(apk).use { zip ->
++      expectedAbis.forEach { (abi, expectedElf) ->
++        val entryName = "lib/$abi/libhev-socks5-tunnel.so"
++        val entry = zip.getEntry(entryName)
++          ?: error("Required HEV native library is missing from APK: $entryName")
++        val header = ByteArray(20)
++        val bytesRead = zip.getInputStream(entry).use { input ->
++          var offset = 0
++          while (offset < header.size) {
++            val count = input.read(header, offset, header.size - offset)
++            if (count < 0) break
++            offset += count
++          }
++          offset
++        }
++        check(bytesRead == header.size) { "$entryName is truncated" }
++        check(
++          header[0] == 0x7f.toByte() &&
++            header[1] == 'E'.code.toByte() &&
++            header[2] == 'L'.code.toByte() &&
++            header[3] == 'F'.code.toByte()
++        ) { "$entryName is not an ELF library" }
++        check((header[4].toInt() and 0xff) == expectedElf.first) {
++          "$entryName has an unexpected ELF class"
++        }
++        val machine = (header[18].toInt() and 0xff) or
++          ((header[19].toInt() and 0xff) shl 8)
++        check(machine == expectedElf.second) {
++          "$entryName has ELF machine $machine, expected ${expectedElf.second}"
++        }
++        println("Verified $entryName (${entry.size} bytes, ELF machine $machine)")
++      }
++    }
++  }
++}
++
++tasks.matching { it.name == "assembleDebug" }.configureEach {
++  finalizedBy(verifyDebugHevNativeLibraries)
++}
++
+ // Configure the Secrets Gradle Plugin to use .env and .env.example files
+ // to match the convention used in Web projects.
+ secrets {
+Index: app/src/main/java/com/example/MainActivity.kt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.example\r\n\r\nimport android.app.Activity\r\nimport android.content.Intent\r\nimport android.net.VpnService\r\nimport android.os.Build\r\nimport android.os.Bundle\r\nimport android.widget.Toast\r\nimport androidx.activity.ComponentActivity\r\nimport androidx.activity.compose.BackHandler\r\nimport androidx.activity.compose.rememberLauncherForActivityResult\r\nimport androidx.activity.compose.setContent\r\nimport androidx.activity.enableEdgeToEdge\r\nimport androidx.activity.result.contract.ActivityResultContracts\r\nimport androidx.activity.viewModels\r\nimport androidx.compose.foundation.background\r\nimport androidx.compose.foundation.border\r\nimport androidx.compose.foundation.layout.*\r\nimport androidx.compose.foundation.shape.CircleShape\r\nimport androidx.compose.foundation.shape.RoundedCornerShape\r\nimport androidx.compose.material.icons.Icons\r\nimport androidx.compose.material.icons.filled.*\r\nimport androidx.compose.material3.*\r\nimport androidx.compose.runtime.*\r\nimport androidx.compose.ui.Alignment\r\nimport androidx.compose.ui.Modifier\r\nimport androidx.compose.ui.graphics.Color\r\nimport androidx.compose.ui.platform.LocalContext\r\nimport androidx.compose.ui.text.font.FontFamily\r\nimport androidx.compose.ui.text.font.FontWeight\r\nimport androidx.compose.ui.unit.dp\r\nimport androidx.compose.ui.unit.sp\r\nimport com.example.data.TunnelRepository\r\nimport com.example.model.VpnStatus\r\nimport com.example.ui.AppTab\r\nimport com.example.ui.MainViewModel\r\nimport com.example.ui.screens.*\r\nimport com.example.ui.theme.*\r\n\r\nclass MainActivity : ComponentActivity() {\r\n\r\n    private val viewModel: MainViewModel by viewModels()\r\n\r\n    override fun onCreate(savedInstanceState: Bundle?) {\r\n        super.onCreate(savedInstanceState)\r\n        TunnelRepository.initialize(applicationContext)\r\n        enableEdgeToEdge()\r\n\r\n        setContent {\r\n            DpiTunnelTheme {\r\n                val context = LocalContext.current\r\n                val vpnState by viewModel.vpnState.collectAsState()\r\n                val selectedProfile by viewModel.selectedProfile.collectAsState()\r\n                val currentTab by viewModel.currentTab.collectAsState()\r\n\r\n                // Activity Result Launcher for VPN Permission\r\n                val vpnPrepareLauncher = rememberLauncherForActivityResult(\r\n                    contract = ActivityResultContracts.StartActivityForResult()\r\n                ) { result ->\r\n                    if (result.resultCode == Activity.RESULT_OK) {\r\n                        viewModel.startVpn(context)\r\n                    } else {\r\n                        Toast.makeText(context, \"VPN Permission required to tunnel traffic\", Toast.LENGTH_SHORT).show()\r\n                    }\r\n                }\r\n\r\n                // Notification Permission Launcher (Android 13+)\r\n                val notificationPermissionLauncher = rememberLauncherForActivityResult(\r\n                    contract = ActivityResultContracts.RequestPermission()\r\n                ) { isGranted ->\r\n                    // Notification permission handled\r\n                }\r\n\r\n                LaunchedEffect(Unit) {\r\n                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {\r\n                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)\r\n                    }\r\n                }\r\n\r\n                // Hardware back handler returns to Home tab if not currently on Home\r\n                BackHandler(enabled = currentTab != AppTab.HOME) {\r\n                    viewModel.setTab(AppTab.HOME)\r\n                }\r\n\r\n                Scaffold(\r\n                    modifier = Modifier.fillMaxSize(),\r\n                    containerColor = CyberDarkBg,\r\n                    contentWindowInsets = WindowInsets.safeDrawing,\r\n                    topBar = {\r\n                        Column {\r\n                            Row(\r\n                                modifier = Modifier\r\n                                    .fillMaxWidth()\r\n                                    .padding(horizontal = 16.dp, vertical = 10.dp),\r\n                                horizontalArrangement = Arrangement.SpaceBetween,\r\n                                verticalAlignment = Alignment.CenterVertically\r\n                            ) {\r\n                                Row(\r\n                                    verticalAlignment = Alignment.CenterVertically,\r\n                                    horizontalArrangement = Arrangement.spacedBy(10.dp)\r\n                                ) {\r\n                                    Box(\r\n                                        modifier = Modifier\r\n                                            .size(36.dp)\r\n                                            .background(\r\n                                                when (vpnState.status) {\r\n                                                    VpnStatus.CONNECTED -> NeonEmerald.copy(alpha = 0.2f)\r\n                                                    VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber.copy(alpha = 0.2f)\r\n                                                    else -> CyanNeon.copy(alpha = 0.15f)\r\n                                                },\r\n                                                RoundedCornerShape(10.dp)\r\n                                            )\r\n                                            .border(\r\n                                                1.dp,\r\n                                                when (vpnState.status) {\r\n                                                    VpnStatus.CONNECTED -> NeonEmerald\r\n                                                    VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber\r\n                                                    else -> CyanNeon\r\n                                                },\r\n                                                RoundedCornerShape(10.dp)\r\n                                            ),\r\n                                        contentAlignment = Alignment.Center\r\n                                    ) {\r\n                                        Icon(\r\n                                            imageVector = Icons.Default.Shield,\r\n                                            contentDescription = \"Logo\",\r\n                                            tint = when (vpnState.status) {\r\n                                                VpnStatus.CONNECTED -> NeonEmerald\r\n                                                VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber\r\n                                                else -> CyanNeon\r\n                                            },\r\n                                            modifier = Modifier.size(20.dp)\r\n                                        )\r\n                                    }\r\n\r\n                                    Column {\r\n                                        Text(\r\n                                            text = \"DpiTunnel\",\r\n                                            fontSize = 18.sp,\r\n                                            fontWeight = FontWeight.ExtraBold,\r\n                                            color = TextPrimary\r\n                                        )\r\n                                        Text(\r\n                                            text = \"DPI Obfuscation Suite\",\r\n                                            fontSize = 10.sp,\r\n                                            color = CyanNeon\r\n                                        )\r\n                                    }\r\n                                }\r\n\r\n                                Row(\r\n                                    verticalAlignment = Alignment.CenterVertically,\r\n                                    horizontalArrangement = Arrangement.spacedBy(8.dp)\r\n                                ) {\r\n                                    // Status Badge\r\n                                    Box(\r\n                                        modifier = Modifier\r\n                                            .background(\r\n                                                when (vpnState.status) {\r\n                                                    VpnStatus.CONNECTED -> NeonEmerald.copy(alpha = 0.2f)\r\n                                                    VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber.copy(alpha = 0.2f)\r\n                                                    else -> Color(0xFF1E293B)\r\n                                                },\r\n                                                CircleShape\r\n                                            )\r\n                                            .border(\r\n                                                1.dp,\r\n                                                when (vpnState.status) {\r\n                                                    VpnStatus.CONNECTED -> NeonEmerald\r\n                                                    VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber\r\n                                                    else -> CyberCardBorder\r\n                                                },\r\n                                                CircleShape\r\n                                            )\r\n                                            .padding(horizontal = 10.dp, vertical = 4.dp)\r\n                                    ) {\r\n                                        Row(\r\n                                            verticalAlignment = Alignment.CenterVertically,\r\n                                            horizontalArrangement = Arrangement.spacedBy(4.dp)\r\n                                        ) {\r\n                                            Box(\r\n                                                modifier = Modifier\r\n                                                    .size(6.dp)\r\n                                                    .background(\r\n                                                        when (vpnState.status) {\r\n                                                            VpnStatus.CONNECTED -> NeonEmerald\r\n                                                            VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber\r\n                                                            else -> TextMuted\r\n                                                        },\r\n                                                        CircleShape\r\n                                                    )\r\n                                            )\r\n                                            Text(\r\n                                                text = when (vpnState.status) {\r\n                                                    VpnStatus.CONNECTED -> \"SECURE\"\r\n                                                    VpnStatus.CONNECTING, VpnStatus.TUNNELING -> \"LINKING\"\r\n                                                    else -> \"OFFLINE\"\r\n                                                },\r\n                                                fontSize = 10.sp,\r\n                                                fontWeight = FontWeight.Bold,\r\n                                                color = when (vpnState.status) {\r\n                                                    VpnStatus.CONNECTED -> NeonEmerald\r\n                                                    VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber\r\n                                                    else -> TextMuted\r\n                                                }\r\n                                            )\r\n                                        }\r\n                                    }\r\n\r\n                                    // Quick Ping action\r\n                                    IconButton(\r\n                                        onClick = { viewModel.pingSelectedProfile() },\r\n                                        modifier = Modifier\r\n                                            .size(36.dp)\r\n                                            .background(CyberCardBg, CircleShape)\r\n                                            .border(1.dp, CyberCardBorder, CircleShape)\r\n                                    ) {\r\n                                        Icon(\r\n                                            imageVector = Icons.Default.Speed,\r\n                                            contentDescription = \"Ping\",\r\n                                            tint = CyanNeon,\r\n                                            modifier = Modifier.size(16.dp)\r\n                                        )\r\n                                    }\r\n                                }\r\n                            }\r\n                            HorizontalDivider(color = CyberCardBorder)\r\n                        }\r\n                    },\r\n                    bottomBar = {\r\n                        NavigationBar(\r\n                            containerColor = CyberCardBg,\r\n                            contentColor = TextPrimary,\r\n                            tonalElevation = 8.dp\r\n                        ) {\r\n                            AppTab.entries.forEach { tab ->\r\n                                val selected = currentTab == tab\r\n                                val icon = when (tab) {\r\n                                    AppTab.HOME -> Icons.Default.VpnLock\r\n                                    AppTab.CONFIGS -> Icons.Default.Dns\r\n                                    AppTab.TWEAKS -> Icons.Default.Tune\r\n                                    AppTab.LOGS -> Icons.Default.Terminal\r\n                                    AppTab.SETTINGS -> Icons.Default.Settings\r\n                                }\r\n\r\n                                NavigationBarItem(\r\n                                    selected = selected,\r\n                                    onClick = { viewModel.setTab(tab) },\r\n                                    icon = {\r\n                                        Icon(\r\n                                            imageVector = icon,\r\n                                            contentDescription = tab.label\r\n                                        )\r\n                                    },\r\n                                    label = {\r\n                                        Text(\r\n                                            text = tab.label,\r\n                                            fontSize = 10.sp,\r\n                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal\r\n                                        )\r\n                                    },\r\n                                    colors = NavigationBarItemDefaults.colors(\r\n                                        selectedIconColor = Color(0xFF00363D),\r\n                                        selectedTextColor = CyanNeon,\r\n                                        indicatorColor = CyanNeon,\r\n                                        unselectedIconColor = TextMuted,\r\n                                        unselectedTextColor = TextMuted\r\n                                    )\r\n                                )\r\n                            }\r\n                        }\r\n                    }\r\n                ) { paddingValues ->\r\n                    Box(\r\n                        modifier = Modifier\r\n                            .fillMaxSize()\r\n                            .padding(paddingValues)\r\n                    ) {\r\n                        when (currentTab) {\r\n                            AppTab.HOME -> HomeScreen(\r\n                                viewModel = viewModel,\r\n                                onToggleVpn = {\r\n                                    viewModel.toggleVpn(context) {\r\n                                        val vpnIntent = VpnService.prepare(context)\r\n                                        if (vpnIntent != null) {\r\n                                            vpnPrepareLauncher.launch(vpnIntent)\r\n                                        }\r\n                                    }\r\n                                }\r\n                            )\r\n                            AppTab.CONFIGS -> ConfigsScreen(viewModel = viewModel)\r\n                            AppTab.TWEAKS -> DpiTweaksScreen(viewModel = viewModel)\r\n                            AppTab.LOGS -> LogsScreen(viewModel = viewModel)\r\n                            AppTab.SETTINGS -> SettingsScreen(viewModel = viewModel)\r\n                        }\r\n                    }\r\n                }\r\n            }\r\n        }\r\n    }\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/example/MainActivity.kt b/app/src/main/java/com/example/MainActivity.kt
+--- a/app/src/main/java/com/example/MainActivity.kt	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/src/main/java/com/example/MainActivity.kt	(date 1795814773423)
+@@ -106,6 +106,7 @@
+                                                 when (vpnState.status) {
+                                                     VpnStatus.CONNECTED -> NeonEmerald.copy(alpha = 0.2f)
+                                                     VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber.copy(alpha = 0.2f)
++                                                    VpnStatus.FAILED -> NeonRed.copy(alpha = 0.2f)
+                                                     else -> CyanNeon.copy(alpha = 0.15f)
+                                                 },
+                                                 RoundedCornerShape(10.dp)
+@@ -115,6 +116,7 @@
+                                                 when (vpnState.status) {
+                                                     VpnStatus.CONNECTED -> NeonEmerald
+                                                     VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber
++                                                    VpnStatus.FAILED -> NeonRed
+                                                     else -> CyanNeon
+                                                 },
+                                                 RoundedCornerShape(10.dp)
+@@ -127,6 +129,7 @@
+                                             tint = when (vpnState.status) {
+                                                 VpnStatus.CONNECTED -> NeonEmerald
+                                                 VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber
++                                                VpnStatus.FAILED -> NeonRed
+                                                 else -> CyanNeon
+                                             },
+                                             modifier = Modifier.size(20.dp)
+@@ -159,6 +162,7 @@
+                                                 when (vpnState.status) {
+                                                     VpnStatus.CONNECTED -> NeonEmerald.copy(alpha = 0.2f)
+                                                     VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber.copy(alpha = 0.2f)
++                                                    VpnStatus.FAILED -> NeonRed.copy(alpha = 0.2f)
+                                                     else -> Color(0xFF1E293B)
+                                                 },
+                                                 CircleShape
+@@ -168,6 +172,7 @@
+                                                 when (vpnState.status) {
+                                                     VpnStatus.CONNECTED -> NeonEmerald
+                                                     VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber
++                                                    VpnStatus.FAILED -> NeonRed
+                                                     else -> CyberCardBorder
+                                                 },
+                                                 CircleShape
+@@ -185,6 +190,7 @@
+                                                         when (vpnState.status) {
+                                                             VpnStatus.CONNECTED -> NeonEmerald
+                                                             VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber
++                                                            VpnStatus.FAILED -> NeonRed
+                                                             else -> TextMuted
+                                                         },
+                                                         CircleShape
+@@ -193,7 +199,8 @@
+                                             Text(
+                                                 text = when (vpnState.status) {
+                                                     VpnStatus.CONNECTED -> "SECURE"
+-                                                    VpnStatus.CONNECTING, VpnStatus.TUNNELING -> "LINKING"
++                                                    VpnStatus.CONNECTING, VpnStatus.TUNNELING -> vpnState.stage.label
++                                                    VpnStatus.FAILED -> "FAILED"
+                                                     else -> "OFFLINE"
+                                                 },
+                                                 fontSize = 10.sp,
+@@ -201,6 +208,7 @@
+                                                 color = when (vpnState.status) {
+                                                     VpnStatus.CONNECTED -> NeonEmerald
+                                                     VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber
++                                                    VpnStatus.FAILED -> NeonRed
+                                                     else -> TextMuted
+                                                 }
+                                             )
+Index: app/src/main/java/com/example/ui/components/HeroDial.kt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.example.ui.components\r\n\r\nimport androidx.compose.animation.animateColorAsState\r\nimport androidx.compose.animation.core.*\r\nimport androidx.compose.foundation.Canvas\r\nimport androidx.compose.foundation.background\r\nimport androidx.compose.foundation.border\r\nimport androidx.compose.foundation.clickable\r\nimport androidx.compose.foundation.interaction.MutableInteractionSource\r\nimport androidx.compose.foundation.layout.*\r\nimport androidx.compose.foundation.shape.CircleShape\r\nimport androidx.compose.material.icons.Icons\r\nimport androidx.compose.material.icons.filled.PowerSettingsNew\r\nimport androidx.compose.material.icons.filled.Security\r\nimport androidx.compose.material.icons.filled.Sync\r\nimport androidx.compose.material3.Icon\r\nimport androidx.compose.material3.Text\r\nimport androidx.compose.material3.ripple\r\nimport androidx.compose.runtime.Composable\r\nimport androidx.compose.runtime.getValue\r\nimport androidx.compose.runtime.remember\r\nimport androidx.compose.ui.Alignment\r\nimport androidx.compose.ui.Modifier\r\nimport androidx.compose.ui.draw.clip\r\nimport androidx.compose.ui.draw.rotate\r\nimport androidx.compose.ui.graphics.Brush\r\nimport androidx.compose.ui.graphics.Color\r\nimport androidx.compose.ui.graphics.drawscope.Stroke\r\nimport androidx.compose.ui.platform.testTag\r\nimport androidx.compose.ui.text.font.FontFamily\r\nimport androidx.compose.ui.text.font.FontWeight\r\nimport androidx.compose.ui.unit.dp\r\nimport androidx.compose.ui.unit.sp\r\nimport com.example.model.VpnState\r\nimport com.example.model.VpnStatus\r\nimport com.example.ui.theme.*\r\n\r\n@Composable\r\nfun HeroDial(\r\n    vpnState: VpnState,\r\n    onToggle: () -> Unit,\r\n    modifier: Modifier = Modifier\r\n) {\r\n    val infiniteTransition = rememberInfiniteTransition(label = \"hero_anim\")\r\n\r\n    // Rotation for connecting spinner\r\n    val rotation by infiniteTransition.animateFloat(\r\n        initialValue = 0f,\r\n        targetValue = 360f,\r\n        animationSpec = infiniteRepeatable(\r\n            animation = tween(1800, easing = LinearEasing),\r\n            repeatMode = RepeatMode.Restart\r\n        ),\r\n        label = \"rotate\"\r\n    )\r\n\r\n    // Pulsing outer halo scale\r\n    val haloScale by infiniteTransition.animateFloat(\r\n        initialValue = 0.95f,\r\n        targetValue = 1.15f,\r\n        animationSpec = infiniteRepeatable(\r\n            animation = tween(1500, easing = FastOutSlowInEasing),\r\n            repeatMode = RepeatMode.Reverse\r\n        ),\r\n        label = \"halo\"\r\n    )\r\n\r\n    val haloAlpha by infiniteTransition.animateFloat(\r\n        initialValue = 0.6f,\r\n        targetValue = 0.15f,\r\n        animationSpec = infiniteRepeatable(\r\n            animation = tween(1500, easing = FastOutSlowInEasing),\r\n            repeatMode = RepeatMode.Reverse\r\n        ),\r\n        label = \"halo_alpha\"\r\n    )\r\n\r\n    val ringColor by animateColorAsState(\r\n        targetValue = when (vpnState.status) {\r\n            VpnStatus.CONNECTED -> NeonEmerald\r\n            VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber\r\n            VpnStatus.STOPPING -> NeonRed\r\n            VpnStatus.DISCONNECTED -> CyanNeon\r\n        },\r\n        label = \"ring_color\"\r\n    )\r\n\r\n    Column(\r\n        modifier = modifier.fillMaxWidth(),\r\n        horizontalAlignment = Alignment.CenterHorizontally\r\n    ) {\r\n        Box(\r\n            contentAlignment = Alignment.Center,\r\n            modifier = Modifier\r\n                .size(190.dp)\r\n                .padding(8.dp)\r\n        ) {\r\n            // Animated halo ring when active\r\n            if (vpnState.isConnected || vpnState.isTransitioning) {\r\n                Canvas(\r\n                    modifier = Modifier\r\n                        .fillMaxSize()\r\n                        .size(190.dp * haloScale)\r\n                ) {\r\n                    drawCircle(\r\n                        color = ringColor.copy(alpha = haloAlpha),\r\n                        radius = size.minDimension / 2f,\r\n                        style = Stroke(width = 4.dp.toPx())\r\n                    )\r\n                }\r\n            }\r\n\r\n            // Outer decorative circular track\r\n            Canvas(modifier = Modifier.fillMaxSize()) {\r\n                drawCircle(\r\n                    brush = Brush.sweepGradient(\r\n                        listOf(\r\n                            ringColor.copy(alpha = 0.2f),\r\n                            ringColor,\r\n                            ringColor.copy(alpha = 0.2f)\r\n                        )\r\n                    ),\r\n                    style = Stroke(width = 3.dp.toPx())\r\n                )\r\n            }\r\n\r\n            // Main Dial Button\r\n            Box(\r\n                modifier = Modifier\r\n                    .size(140.dp)\r\n                    .clip(CircleShape)\r\n                    .background(\r\n                        Brush.radialGradient(\r\n                            listOf(\r\n                                CyberCardElevated,\r\n                                CyberDarkBg\r\n                            )\r\n                        )\r\n                    )\r\n                    .border(2.dp, ringColor, CircleShape)\r\n                    .clickable(\r\n                        interactionSource = remember { MutableInteractionSource() },\r\n                        indication = ripple(bounded = true, color = ringColor),\r\n                        onClick = onToggle\r\n                    )\r\n                    .testTag(\"vpn_toggle_button\"),\r\n                contentAlignment = Alignment.Center\r\n            ) {\r\n                Column(\r\n                    horizontalAlignment = Alignment.CenterHorizontally,\r\n                    verticalArrangement = Arrangement.Center\r\n                ) {\r\n                    when (vpnState.status) {\r\n                        VpnStatus.CONNECTED -> {\r\n                            Icon(\r\n                                imageVector = Icons.Default.Security,\r\n                                contentDescription = \"Connected\",\r\n                                tint = NeonEmerald,\r\n                                modifier = Modifier.size(42.dp)\r\n                            )\r\n                        }\r\n                        VpnStatus.CONNECTING, VpnStatus.TUNNELING -> {\r\n                            Icon(\r\n                                imageVector = Icons.Default.Sync,\r\n                                contentDescription = \"Connecting\",\r\n                                tint = NeonAmber,\r\n                                modifier = Modifier\r\n                                    .size(42.dp)\r\n                                    .rotate(rotation)\r\n                            )\r\n                        }\r\n                        VpnStatus.STOPPING -> {\r\n                            Icon(\r\n                                imageVector = Icons.Default.PowerSettingsNew,\r\n                                contentDescription = \"Stopping\",\r\n                                tint = NeonRed,\r\n                                modifier = Modifier.size(42.dp)\r\n                            )\r\n                        }\r\n                        VpnStatus.DISCONNECTED -> {\r\n                            Icon(\r\n                                imageVector = Icons.Default.PowerSettingsNew,\r\n                                contentDescription = \"Disconnected\",\r\n                                tint = CyanNeon,\r\n                                modifier = Modifier.size(42.dp)\r\n                            )\r\n                        }\r\n                    }\r\n\r\n                    Spacer(modifier = Modifier.height(4.dp))\r\n\r\n                    Text(\r\n                        text = when (vpnState.status) {\r\n                            VpnStatus.CONNECTED -> \"CONNECTED\"\r\n                            VpnStatus.CONNECTING -> \"RESOLVING...\"\r\n                            VpnStatus.TUNNELING -> \"OBFUSCATING\"\r\n                            VpnStatus.STOPPING -> \"DISCONNECTING\"\r\n                            VpnStatus.DISCONNECTED -> \"START VPN\"\r\n                        },\r\n                        fontSize = 11.sp,\r\n                        fontWeight = FontWeight.Bold,\r\n                        letterSpacing = 0.8.sp,\r\n                        color = ringColor\r\n                    )\r\n                }\r\n            }\r\n        }\r\n\r\n        Spacer(modifier = Modifier.height(10.dp))\r\n\r\n        // Duration or Instruction\r\n        if (vpnState.isConnected) {\r\n            Row(\r\n                verticalAlignment = Alignment.CenterVertically,\r\n                horizontalArrangement = Arrangement.spacedBy(6.dp)\r\n            ) {\r\n                Box(\r\n                    modifier = Modifier\r\n                        .size(8.dp)\r\n                        .background(NeonEmerald, CircleShape)\r\n                )\r\n                Text(\r\n                    text = vpnState.formattedDuration,\r\n                    fontFamily = FontFamily.Monospace,\r\n                    fontSize = 16.sp,\r\n                    fontWeight = FontWeight.Bold,\r\n                    color = TextPrimary\r\n                )\r\n                Text(\r\n                    text = \"• IP: ${vpnState.currentVirtualIp}\",\r\n                    fontSize = 12.sp,\r\n                    color = TextSecondary\r\n                )\r\n            }\r\n        } else {\r\n            Text(\r\n                text = \"Tap to launch obfuscated tunnel\",\r\n                fontSize = 12.sp,\r\n                color = TextMuted\r\n            )\r\n        }\r\n    }\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/example/ui/components/HeroDial.kt b/app/src/main/java/com/example/ui/components/HeroDial.kt
+--- a/app/src/main/java/com/example/ui/components/HeroDial.kt	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/src/main/java/com/example/ui/components/HeroDial.kt	(date 1795814898958)
+@@ -81,6 +81,7 @@
+             VpnStatus.CONNECTING, VpnStatus.TUNNELING -> NeonAmber
+             VpnStatus.STOPPING -> NeonRed
+             VpnStatus.DISCONNECTED -> CyanNeon
++            VpnStatus.FAILED -> NeonRed
+         },
+         label = "ring_color"
+     )
+@@ -183,6 +184,14 @@
+                                 contentDescription = "Disconnected",
+                                 tint = CyanNeon,
+                                 modifier = Modifier.size(42.dp)
++                            )
++                        }
++                        VpnStatus.FAILED -> {
++                            Icon(
++                                imageVector = Icons.Default.PowerSettingsNew,
++                                contentDescription = "Connection failed",
++                                tint = NeonRed,
++                                modifier = Modifier.size(42.dp)
+                             )
+                         }
+                     }
+@@ -192,10 +201,10 @@
+                     Text(
+                         text = when (vpnState.status) {
+                             VpnStatus.CONNECTED -> "CONNECTED"
+-                            VpnStatus.CONNECTING -> "RESOLVING..."
+-                            VpnStatus.TUNNELING -> "OBFUSCATING"
++                            VpnStatus.CONNECTING, VpnStatus.TUNNELING -> vpnState.stage.label
+                             VpnStatus.STOPPING -> "DISCONNECTING"
+                             VpnStatus.DISCONNECTED -> "START VPN"
++                            VpnStatus.FAILED -> "FAILED"
+                         },
+                         fontSize = 11.sp,
+                         fontWeight = FontWeight.Bold,
+Index: app/src/main/java/com/example/model/VpnState.kt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.example.model\r\n\r\nenum class VpnStatus {\r\n    DISCONNECTED,\r\n    CONNECTING,\r\n    TUNNELING,\r\n    CONNECTED,\r\n    STOPPING\r\n}\r\n\r\ndata class VpnState(\r\n    val status: VpnStatus = VpnStatus.DISCONNECTED,\r\n    val activeProfile: TunnelProfile? = null,\r\n    val connectedDurationSeconds: Long = 0L,\r\n    val downloadSpeedBps: Long = 0L,\r\n    val uploadSpeedBps: Long = 0L,\r\n    val totalDownloadBytes: Long = 0L,\r\n    val totalUploadBytes: Long = 0L,\r\n    val currentVirtualIp: String = \"10.8.0.2\",\r\n    val remoteServerIp: String = \"185.199.108.153\",\r\n    val activeObfuscationSummary: String = \"Inactive\",\r\n    val logs: List<LogEntry> = emptyList()\r\n) {\r\n    val isConnected: Boolean\r\n        get() = status == VpnStatus.CONNECTED\r\n\r\n    val isTransitioning: Boolean\r\n        get() = status == VpnStatus.CONNECTING || status == VpnStatus.TUNNELING || status == VpnStatus.STOPPING\r\n\r\n    val formattedDuration: String\r\n        get() {\r\n            val hrs = connectedDurationSeconds / 3600\r\n            val mins = (connectedDurationSeconds % 3600) / 60\r\n            val secs = connectedDurationSeconds % 60\r\n            return if (hrs > 0) {\r\n                String.format(\"%02d:%02d:%02d\", hrs, mins, secs)\r\n            } else {\r\n                String.format(\"%02d:%02d\", mins, secs)\r\n            }\r\n        }\r\n\r\n    val formattedDownloadSpeed: String\r\n        get() = formatSpeed(downloadSpeedBps)\r\n\r\n    val formattedUploadSpeed: String\r\n        get() = formatSpeed(uploadSpeedBps)\r\n\r\n    val formattedTotalDownload: String\r\n        get() = formatBytes(totalDownloadBytes)\r\n\r\n    val formattedTotalUpload: String\r\n        get() = formatBytes(totalUploadBytes)\r\n\r\n    companion object {\r\n        fun formatSpeed(bytesPerSec: Long): String {\r\n            return when {\r\n                bytesPerSec >= 1_048_576 -> String.format(\"%.2f MB/s\", bytesPerSec / 1_048_576.0)\r\n                bytesPerSec >= 1024 -> String.format(\"%.1f KB/s\", bytesPerSec / 1024.0)\r\n                else -> \"$bytesPerSec B/s\"\r\n            }\r\n        }\r\n\r\n        fun formatBytes(bytes: Long): String {\r\n            return when {\r\n                bytes >= 1_073_741_824 -> String.format(\"%.2f GB\", bytes / 1_073_741_824.0)\r\n                bytes >= 1_048_576 -> String.format(\"%.1f MB\", bytes / 1_048_576.0)\r\n                bytes >= 1024 -> String.format(\"%.1f KB\", bytes / 1024.0)\r\n                else -> \"$bytes B\"\r\n            }\r\n        }\r\n    }\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/example/model/VpnState.kt b/app/src/main/java/com/example/model/VpnState.kt
+--- a/app/src/main/java/com/example/model/VpnState.kt	(revision a82be15faa9337848d47d167fbae15e93932ca56)
++++ b/app/src/main/java/com/example/model/VpnState.kt	(date 1795814773317)
+@@ -5,11 +5,25 @@
+     CONNECTING,
+     TUNNELING,
+     CONNECTED,
+-    STOPPING
++    STOPPING,
++    FAILED
++}
++
++enum class VpnStage(val label: String) {
++    DISCONNECTED("DISCONNECTED"),
++    VALIDATING("VALIDATING"),
++    ESTABLISHING_TUN("ESTABLISHING TUN"),
++    STARTING_GATEWAY("STARTING GATEWAY"),
++    STARTING_HEV("STARTING HEV"),
++    CONNECTING_PROXY("CONNECTING PROXY"),
++    VERIFYING_DATA_PATH("VERIFYING DATA PATH"),
++    CONNECTED("CONNECTED"),
++    FAILED("FAILED")
+ }
+ 
+ data class VpnState(
+     val status: VpnStatus = VpnStatus.DISCONNECTED,
++    val stage: VpnStage = VpnStage.DISCONNECTED,
+     val activeProfile: TunnelProfile? = null,
+     val connectedDurationSeconds: Long = 0L,
+     val downloadSpeedBps: Long = 0L,

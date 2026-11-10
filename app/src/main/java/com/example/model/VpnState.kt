@@ -8,8 +8,22 @@ enum class VpnStatus {
     STOPPING
 }
 
+enum class VpnStage(val label: String) {
+    DISCONNECTED("Disconnected"),
+    VALIDATING("Validating profile"),
+    ESTABLISHING_TUN("Establishing VPN interface"),
+    STARTING_GATEWAY("Starting SOCKS5 gateway"),
+    STARTING_HEV("Starting HEV"),
+    CONNECTING_PROXY("Connecting to HTTP proxy"),
+    VERIFYING_DATA_PATH("Verifying TCP data path"),
+    CONNECTED("Connected"),
+    FAILED("Failed")
+}
+
 data class VpnState(
     val status: VpnStatus = VpnStatus.DISCONNECTED,
+    val stage: VpnStage = VpnStage.DISCONNECTED,
+    val httpConnectFlows: List<HttpConnectFlowState> = emptyList(),
     val activeProfile: TunnelProfile? = null,
     val connectedDurationSeconds: Long = 0L,
     val downloadSpeedBps: Long = 0L,
