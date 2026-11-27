@@ -106,6 +106,7 @@ class HttpConnectSocksGateway(
             val clientInput = BufferedInputStream(client.getInputStream())
             val clientOutput = BufferedOutputStream(client.getOutputStream())
             if (!negotiateNoAuth(clientInput, clientOutput)) return
+            updateFlow(flowId) { it.copy(socksNegotiationSucceeded = true) }
             val request = readConnectRequest(clientInput)
             if (request == null) {
                 updateFlow(flowId) { it.copy(stage = HttpConnectFlowStage.FAILED, error = "Unsupported SOCKS5 command") }
@@ -119,7 +120,9 @@ class HttpConnectSocksGateway(
                     socksConnectParsed = true
                 )
             }
+            updateFlow(flowId) { it.copy(upstreamSocketProtected = false) }
             upstream = openHttpTunnel(request.host, request.port)
+            updateFlow(flowId) { it.copy(upstreamSocketProtected = true) }
             updateFlow(flowId) {
                 it.copy(stage = HttpConnectFlowStage.HTTP_CONNECT_SENT, httpConnectSent = true)
             }
@@ -143,7 +146,9 @@ class HttpConnectSocksGateway(
             }
 
             acceptedConnects.incrementAndGet()
-            updateFlow(flowId) { it.copy(stage = HttpConnectFlowStage.ACCEPTED) }
+            updateFlow(flowId) {
+                it.copy(stage = HttpConnectFlowStage.ACCEPTED, socksConnectAccepted = true)
+            }
             writeSocksReply(clientOutput, SOCKS_SUCCESS)
             client.soTimeout = 0
             upstream.soTimeout = 0
@@ -418,7 +423,7 @@ class HttpConnectSocksGateway(
             try {
                 socket.close()
             } catch (closeFailure: Exception) {
-                if (failure == null) failure = closeFailure else failure?.addSuppressed(closeFailure)
+                if (failure == null) failure = closeFailure else failure.addSuppressed(closeFailure)
             }
         }
         executor.shutdownNow()
@@ -426,7 +431,7 @@ class HttpConnectSocksGateway(
             executor.awaitTermination(2, TimeUnit.SECONDS)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
-            if (failure == null) failure = interrupted else failure?.addSuppressed(interrupted)
+            if (failure == null) failure = interrupted else failure.addSuppressed(interrupted)
             false
         }
         val accept = acceptThread
@@ -435,7 +440,7 @@ class HttpConnectSocksGateway(
                 accept.join(2_000)
             } catch (interrupted: InterruptedException) {
                 Thread.currentThread().interrupt()
-                if (failure == null) failure = interrupted else failure?.addSuppressed(interrupted)
+                if (failure == null) failure = interrupted else failure.addSuppressed(interrupted)
             }
         }
         val acceptStopped = accept == null || accept === Thread.currentThread() || !accept.isAlive

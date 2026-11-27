@@ -2,8 +2,8 @@ package com.example.tunnel.engine
 
 import android.os.ParcelFileDescriptor
 import com.example.model.HttpConnectFlowState
-import com.example.model.TunnelProtocol
 import com.example.model.TunnelProfile
+import com.example.model.TunnelProtocol
 import com.example.tunnel.EngineConfig
 import com.example.tunnel.EngineState
 import com.example.tunnel.HealthCheckResult
@@ -28,18 +28,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.security.cert.X509Certificate
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 
 interface HttpProxyGatewayRuntime {
     val isRunning: Boolean
@@ -277,7 +284,18 @@ class HttpProxyEngine(
                     "Controlled data-path destination is not a valid IPv4 address"
                 }
                 require(request.destinationPort in 1..65535) { "Destination port is invalid" }
-                require(request.request.isNotBlank()) { "Controlled request is required" }
+                require(
+                    request.tlsPeerHost.isNotBlank() && !request.tlsPeerHost.contains('\r') &&
+                            !request.tlsPeerHost.contains('\n')
+                ) { "TLS peer hostname is invalid" }
+                require(
+                    request.httpHostHeader.isNotBlank() && !request.httpHostHeader.contains('\r') &&
+                            !request.httpHostHeader.contains('\n')
+                ) { "HTTP Host header is invalid" }
+                require(
+                    request.requestPath.startsWith("/") && !request.requestPath.contains('\r') &&
+                            !request.requestPath.contains('\n')
+                ) { "HTTP request path is invalid" }
                 require(request.expectedResponseBody.isNotEmpty()) { "Expected response body is required" }
                 val nativeBridge = bridge ?: error("HEV is not started")
                 val localGateway = gateway ?: error("SOCKS5 gateway is not started")
@@ -285,34 +303,145 @@ class HttpProxyEngine(
 
                 val before = nativeBridge.stats()?.takeIf { it.size == 4 }
                     ?: error("HEV traffic counters are unavailable before the test flow")
-                val socket = Socket()
-                activeVerificationSockets += socket
-                val response = try {
-                    socket.use {
-                        socket.soTimeout = 20_000
-                        socket.connect(
-                            InetSocketAddress(destination, request.destinationPort),
-                            10_000
-                        )
-                        socket.getOutputStream().write(request.request.toByteArray(StandardCharsets.UTF_8))
-                        socket.getOutputStream().flush()
-                        socket.shutdownOutput()
-                        socket.getInputStream().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-                    }
-                } finally {
-                    activeVerificationSockets.remove(socket)
+                val priorFlowIds = localGateway.flows.value.mapTo(mutableSetOf()) { it.id }
+                val rawSocket = Socket()
+                var tlsSocket: SSLSocket? = null
+                activeVerificationSockets += rawSocket
+                var tlsSucceeded = false
+                var rawConnected = false
+                var tlsAttempted = false
+                var certificateSubject: String? = null
+                var certificateSans = emptyList<String>()
+                var tlsFailure: String? = null
+                var probeFailure: String? = null
+                var httpStatus: Int? = null
+                var responseBody: String? = null
+                try {
+                    rawSocket.soTimeout = 20_000
+                    rawSocket.connect(
+                        InetSocketAddress(destination, request.destinationPort),
+                        10_000
+                    )
+                    rawConnected = true
+
+                    val sslContext = SSLContext.getInstance("TLS")
+                    sslContext.init(null, null, null)
+                    tlsAttempted = true
+                    tlsSocket = sslContext.socketFactory.createSocket(
+                        rawSocket,
+                        request.tlsPeerHost,
+                        request.destinationPort,
+                        true
+                    ) as SSLSocket
+                    activeVerificationSockets += tlsSocket
+                    val sslParameters = tlsSocket.sslParameters
+                    sslParameters.endpointIdentificationAlgorithm = "HTTPS"
+                    sslParameters.serverNames =
+                        request.sniHost?.let { listOf(SNIHostName(it)) } ?: emptyList()
+                    tlsSocket.sslParameters = sslParameters
+                    tlsSocket.soTimeout = 20_000
+                    tlsSocket.startHandshake()
+
+                    val leafCertificate = tlsSocket.session.peerCertificates
+                        .filterIsInstance<X509Certificate>()
+                        .firstOrNull()
+                        ?: throw javax.net.ssl.SSLPeerUnverifiedException("TLS peer supplied no X.509 certificate")
+                    tlsSucceeded = true
+                    certificateSubject = leafCertificate.subjectX500Principal.name
+                    certificateSans = leafCertificate.subjectAlternativeNames
+                        ?.mapNotNull { san ->
+                            val type = san.getOrNull(0)?.toString() ?: return@mapNotNull null
+                            val value = san.getOrNull(1)?.toString() ?: return@mapNotNull null
+                            "$type:$value"
+                        }
+                        .orEmpty()
+
+                } catch (failure: Exception) {
+                    tlsFailure = failure.message ?: failure.javaClass.simpleName
                 }
-                check(response.contains(request.expectedResponseBody)) {
-                    "Controlled response did not contain the expected body"
+                if (tlsSucceeded) {
+                    try {
+                        val httpRequest = buildString {
+                            append("GET ${request.requestPath} HTTP/1.1\r\n")
+                            append("Host: ${request.httpHostHeader}\r\n")
+                            append("Accept-Encoding: identity\r\n")
+                            append("Connection: close\r\n\r\n")
+                        }
+                        tlsSocket!!.getOutputStream()
+                            .write(httpRequest.toByteArray(StandardCharsets.US_ASCII))
+                        tlsSocket.getOutputStream().flush()
+                        val parsedResponse = parseHttpResponse(tlsSocket.getInputStream())
+                        httpStatus = parsedResponse.first
+                        responseBody = parsedResponse.second
+                    } catch (failure: Exception) {
+                        probeFailure = failure.message ?: failure.javaClass.simpleName
+                    }
+                }
+                try {
+                    tlsSocket?.close()
+                } catch (failure: Exception) {
+                    if (probeFailure == null) probeFailure =
+                        "TLS socket close failed: ${failure.message}"
+                }
+                try {
+                    rawSocket.close()
+                } catch (failure: Exception) {
+                    if (probeFailure == null) probeFailure =
+                        "TCP socket close failed: ${failure.message}"
+                }
+                tlsSocket?.let { activeVerificationSockets.remove(it) }
+                activeVerificationSockets.remove(rawSocket)
+
+                val flow = withTimeoutOrNull(FLOW_EVIDENCE_TIMEOUT_MILLIS) {
+                    localGateway.flows.first { records ->
+                        records.any { flow ->
+                            flow.id !in priorFlowIds &&
+                                    flow.destination == "${request.destinationIpv4}:${request.destinationPort}" &&
+                                    flow.httpResponseReceived &&
+                                    (flow.closed || flow.bidirectionalDataObserved)
+                        }
+                    }.firstOrNull { flow ->
+                        flow.id !in priorFlowIds &&
+                                flow.destination == "${request.destinationIpv4}:${request.destinationPort}" &&
+                                flow.httpResponseReceived &&
+                                (flow.closed || flow.bidirectionalDataObserved)
+                    }
                 }
                 val after = nativeBridge.stats()?.takeIf { it.size == 4 }
-                    ?: error("HEV traffic counters are unavailable after the test flow")
-                val uploadDelta = counterDelta(before[1], after[1])
-                val downloadDelta = counterDelta(before[3], after[3])
-                check(uploadDelta > 0L && downloadDelta > 0L) {
-                    "HEV counters did not increase in both directions for the controlled flow"
-                }
-                Result.success(HttpDataPathTestResult(response, uploadDelta, downloadDelta))
+                val txAfter = after?.getOrNull(1)
+                val rxAfter = after?.getOrNull(3)
+                val uploadDelta = txAfter?.let { counterDelta(before[1], it) } ?: 0L
+                val downloadDelta = rxAfter?.let { counterDelta(before[3], it) } ?: 0L
+                val bodyMatched = responseBody?.contains(request.expectedResponseBody) == true
+                Result.success(
+                    HttpDataPathTestResult(
+                        destination = "${request.destinationIpv4}:${request.destinationPort}",
+                        socks5Negotiated = flow?.socksNegotiationSucceeded == true,
+                        controlledSocketProtected = false,
+                        connectResponseStatus = flow?.httpStatusCode,
+                        connectAccepted = flow?.socksConnectAccepted == true && flow.accepted == true,
+                        upstreamProxySocketProtected = flow?.upstreamSocketProtected == true,
+                        tcpConnected = rawConnected,
+                        tlsAttempted = tlsAttempted,
+                        tlsHandshakeSuccessful = tlsSucceeded,
+                        sniSent = request.sniHost,
+                        certificateSubject = certificateSubject,
+                        certificateSans = certificateSans,
+                        certificateValidated = tlsSucceeded,
+                        tlsFailure = tlsFailure,
+                        probeFailure = probeFailure,
+                        httpResponseStatus = httpStatus,
+                        responseBody = responseBody,
+                        expectedBodyMatched = bodyMatched,
+                        uploadBytesDelta = uploadDelta,
+                        downloadBytesDelta = downloadDelta,
+                        hevTxBytesBefore = before[1],
+                        hevTxBytesAfter = txAfter,
+                        hevRxBytesBefore = before[3],
+                        hevRxBytesAfter = rxAfter,
+                        flowId = flow?.id
+                    )
+                )
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
@@ -320,8 +449,82 @@ class HttpProxyEngine(
             }
         }
 
+    private fun parseHttpResponse(input: InputStream): Pair<Int, String> {
+        val response = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (response.size() < MAX_PROBE_RESPONSE_BYTES) {
+            val count = input.read(
+                buffer,
+                0,
+                minOf(buffer.size, MAX_PROBE_RESPONSE_BYTES - response.size())
+            )
+            if (count < 0) break
+            response.write(buffer, 0, count)
+        }
+        val bytes = response.toByteArray()
+        val raw = String(bytes, StandardCharsets.ISO_8859_1)
+        val headerEnd = raw.indexOf("\r\n\r\n")
+        require(headerEnd >= 0) { "HTTP response headers were incomplete or exceeded the response limit" }
+        val status = raw.substring(0, headerEnd)
+            .lineSequence()
+            .firstOrNull()
+            ?.split(Regex("\\s+"))
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?: throw IllegalStateException("HTTP response status line was malformed")
+        require(status in 100..599) { "HTTP response status code was invalid" }
+        val headers = raw.substring(0, headerEnd).lineSequence()
+            .drop(1)
+            .mapNotNull { line ->
+                val separator = line.indexOf(':')
+                if (separator <= 0) null
+                else line.substring(0, separator).trim()
+                    .lowercase() to line.substring(separator + 1).trim()
+            }.toMap()
+        var body = bytes.copyOfRange(headerEnd + 4, bytes.size)
+        if (headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true) {
+            body = decodeChunkedBody(body)
+        }
+        return status to String(body, StandardCharsets.UTF_8)
+    }
+
+    private fun decodeChunkedBody(encoded: ByteArray): ByteArray {
+        val output = ByteArrayOutputStream()
+        var offset = 0
+        while (offset < encoded.size) {
+            val lineEnd = findCrlf(encoded, offset)
+            require(lineEnd >= 0) { "Malformed chunked HTTP response" }
+            val sizeText = String(encoded, offset, lineEnd - offset, StandardCharsets.US_ASCII)
+                .substringBefore(';')
+            val chunkSize = sizeText.toIntOrNull(16)
+                ?: throw IllegalStateException("Malformed HTTP chunk size")
+            offset = lineEnd + 2
+            if (chunkSize == 0) break
+            require(chunkSize >= 0 && offset + chunkSize + 2 <= encoded.size) {
+                "Incomplete chunked HTTP response"
+            }
+            output.write(encoded, offset, chunkSize)
+            offset += chunkSize
+            require(encoded[offset] == 13.toByte() && encoded[offset + 1] == 10.toByte()) {
+                "Malformed HTTP chunk terminator"
+            }
+            offset += 2
+        }
+        return output.toByteArray()
+    }
+
+    private fun findCrlf(bytes: ByteArray, start: Int): Int {
+        for (index in start until bytes.size - 1) {
+            if (bytes[index] == 13.toByte() && bytes[index + 1] == 10.toByte()) return index
+        }
+        return -1
+    }
+
     companion object {
         internal fun counterDelta(previous: Long, current: Long): Long =
             if (current >= previous) current - previous else current.coerceAtLeast(0L)
+
+        private const val FLOW_EVIDENCE_TIMEOUT_MILLIS = 5_000L
+        private const val MAX_PROBE_RESPONSE_BYTES = 2 * 1024 * 1024
     }
 }

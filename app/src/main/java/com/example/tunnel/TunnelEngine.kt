@@ -1,7 +1,7 @@
 package com.example.tunnel
 
-import com.example.model.TunnelProtocol
 import com.example.model.HttpConnectFlowState
+import com.example.model.TunnelProtocol
 import kotlinx.coroutines.flow.StateFlow
 
 sealed class EngineState {
@@ -47,15 +47,46 @@ interface HttpConnectFlowProvider {
 data class HttpDataPathTestRequest(
     val destinationIpv4: String,
     val destinationPort: Int,
-    val request: String,
+    val tlsPeerHost: String,
+    val sniHost: String?,
+    val httpHostHeader: String,
+    val requestPath: String,
     val expectedResponseBody: String
 )
 
 data class HttpDataPathTestResult(
-    val response: String,
+    val destination: String,
+    val socks5Negotiated: Boolean,
+    val controlledSocketProtected: Boolean,
+    val connectResponseStatus: Int?,
+    val connectAccepted: Boolean,
+    val upstreamProxySocketProtected: Boolean,
+    val tcpConnected: Boolean,
+    val tlsAttempted: Boolean,
+    val tlsHandshakeSuccessful: Boolean,
+    val sniSent: String?,
+    val certificateSubject: String?,
+    val certificateSans: List<String>,
+    val certificateValidated: Boolean,
+    val tlsFailure: String?,
+    val probeFailure: String?,
+    val httpResponseStatus: Int?,
+    val responseBody: String?,
+    val expectedBodyMatched: Boolean,
     val uploadBytesDelta: Long,
-    val downloadBytesDelta: Long
-)
+    val downloadBytesDelta: Long,
+    val hevTxBytesBefore: Long?,
+    val hevTxBytesAfter: Long?,
+    val hevRxBytesBefore: Long?,
+    val hevRxBytesAfter: Long?,
+    val flowId: String?
+) {
+    val tunnelPathVerified: Boolean
+        get() = socks5Negotiated && connectAccepted && upstreamProxySocketProtected &&
+                !controlledSocketProtected && tlsHandshakeSuccessful &&
+                certificateValidated && httpResponseStatus in 200..299 && expectedBodyMatched &&
+                flowId != null && uploadBytesDelta > 0L && downloadBytesDelta > 0L
+}
 
 interface HttpDataPathVerifier {
     suspend fun verifyDataPath(request: HttpDataPathTestRequest): Result<HttpDataPathTestResult>

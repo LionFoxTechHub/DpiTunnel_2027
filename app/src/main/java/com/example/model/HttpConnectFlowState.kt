@@ -21,10 +21,13 @@ data class HttpConnectFlowState(
     val uploadedBytes: Long = 0L,
     val downloadedBytes: Long = 0L,
     val socksNegotiationStarted: Boolean = true,
+    val socksNegotiationSucceeded: Boolean = false,
     val socksConnectParsed: Boolean = false,
+    val socksConnectAccepted: Boolean = false,
     val httpConnectSent: Boolean = false,
     val httpResponseReceived: Boolean = false,
     val bidirectionalDataObserved: Boolean = false,
+    val upstreamSocketProtected: Boolean? = null,
     val closed: Boolean = false,
     val readinessProbe: Boolean = false,
     val error: String? = null
