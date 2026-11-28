@@ -392,7 +392,7 @@ class HttpProxyEngine(
                 tlsSocket?.let { activeVerificationSockets.remove(it) }
                 activeVerificationSockets.remove(rawSocket)
 
-                val flow = withTimeoutOrNull(FLOW_EVIDENCE_TIMEOUT_MILLIS) {
+                val initialFlow = withTimeoutOrNull(FLOW_EVIDENCE_TIMEOUT_MILLIS) {
                     localGateway.flows.first { records ->
                         records.any { flow ->
                             flow.id !in priorFlowIds &&
@@ -406,6 +406,14 @@ class HttpProxyEngine(
                                 flow.httpResponseReceived &&
                                 (flow.closed || flow.bidirectionalDataObserved)
                     }
+                }
+                val flow = initialFlow?.let { initial ->
+                    if (!tlsAttempted) initial
+                    else withTimeoutOrNull(TLS_SNI_EVIDENCE_TIMEOUT_MILLIS) {
+                        localGateway.flows.first { records ->
+                            records.any { it.id == initial.id && it.tlsClientHelloParsed }
+                        }.first { it.id == initial.id }
+                    } ?: localGateway.flows.value.firstOrNull { it.id == initial.id } ?: initial
                 }
                 val after = nativeBridge.stats()?.takeIf { it.size == 4 }
                 val txAfter = after?.getOrNull(1)
@@ -425,6 +433,11 @@ class HttpProxyEngine(
                         tlsAttempted = tlsAttempted,
                         tlsHandshakeSuccessful = tlsSucceeded,
                         sniSent = request.sniHost,
+                        wireSniObserved = flow?.tlsClientHelloParsed == true,
+                        wireSniHost = flow?.tlsSniHost,
+                        sniMatchesExpected = flow?.let {
+                            it.tlsClientHelloParsed && it.tlsSniHost == request.sniHost
+                        } == true,
                         certificateSubject = certificateSubject,
                         certificateSans = certificateSans,
                         certificateValidated = tlsSucceeded,
@@ -525,6 +538,7 @@ class HttpProxyEngine(
             if (current >= previous) current - previous else current.coerceAtLeast(0L)
 
         private const val FLOW_EVIDENCE_TIMEOUT_MILLIS = 5_000L
+        private const val TLS_SNI_EVIDENCE_TIMEOUT_MILLIS = 1_000L
         private const val MAX_PROBE_RESPONSE_BYTES = 2 * 1024 * 1024
     }
 }

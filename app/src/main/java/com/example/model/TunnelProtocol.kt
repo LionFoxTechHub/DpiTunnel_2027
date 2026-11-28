@@ -134,5 +134,12 @@ enum class TunnelProtocol(
         badgeColor = ColorWireGuard,
         description = "Fast modern kernel VPN with AmneziaWG junk packet padding against DPI",
         phaseStatus = ProtocolPhaseStatus.REQUIRES_KERNEL
-    )
+    );
+
+    val isProductionSupported: Boolean
+        get() = this == HTTP
+
+    companion object {
+        val productionProtocols: List<TunnelProtocol> = listOf(HTTP)
+    }
 }

@@ -8,7 +8,7 @@ data class EngineConfig(
     val tunFd: ParcelFileDescriptor,
     val mtu: Int = 1400,
     val enableIpv6: Boolean = false,
-    val dnsServers: List<String> = listOf("1.1.1.1", "8.8.8.8"),
+    val dnsServers: List<String> = emptyList(),
     val appPackageName: String = "com.lionfoxtech.DpiTunnel"
 )
 

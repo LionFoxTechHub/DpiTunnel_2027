@@ -2,6 +2,7 @@ package com.example.engine
 
 import com.example.model.DpiTweakSettings
 import com.example.model.TcpFragmentMode
+import com.example.tunnel.payload.PayloadBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -45,6 +46,7 @@ object DpiObfuscationEngine {
         targetPort: Int,
         userAgent: String
     ): String {
+        val nonce = PayloadBuilder.generateNonce()
         return payloadTemplate
             .replace("[host]", targetHost)
             .replace("[port]", targetPort.toString())
@@ -53,7 +55,7 @@ object DpiObfuscationEngine {
             .replace("[cr]", "\r")
             .replace("[lf]", "\n")
             .replace("[ua]", userAgent)
-            .replace("[raw]", "dGhlIHNhbXBsZSBub25jZQ==")
+            .replace("[raw]", nonce)
             .replace("[split]", "\r\n\r\n")
     }
 

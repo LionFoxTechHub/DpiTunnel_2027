@@ -263,6 +263,56 @@ class HttpConnectSocksGatewayTest {
     }
 
     @Test
+    fun recordsSniObservedOnRelayedTlsClientHello() {
+        val mockProxy = ServerSocket(0)
+        val payload = clientHelloRecord("lionfoxtechhub.net")
+        val executor = Executors.newSingleThreadExecutor()
+        val upstreamDone = executor.submit {
+            mockProxy.accept().use { upstream ->
+                readHeader(upstream)
+                upstream.getOutputStream().write("HTTP/1.1 200 OK\r\n\r\n".toByteArray())
+                upstream.getOutputStream().flush()
+                val received = ByteArray(payload.size)
+                var offset = 0
+                while (offset < received.size) {
+                    val count = upstream.getInputStream().read(received, offset, received.size - offset)
+                    if (count < 0) break
+                    offset += count
+                }
+                assertEquals(payload.size, offset)
+                assertTrue(payload.contentEquals(received))
+                upstream.getOutputStream().write(payload)
+                upstream.getOutputStream().flush()
+            }
+        }
+        val gateway = HttpConnectSocksGateway(
+            httpProfile(mockProxy.localPort),
+            AllowSocketsProtector
+        )
+        try {
+            val (client, reply) = connectSocks(gateway.start(), "139.84.233.29", 443)
+            assertEquals(0, reply)
+            client.getOutputStream().write(payload)
+            client.getOutputStream().flush()
+            client.shutdownOutput()
+            while (client.getInputStream().read() >= 0) Unit
+            client.close()
+            upstreamDone.get(5, TimeUnit.SECONDS)
+
+            val flow = runBlocking {
+                gateway.flows.first { records ->
+                    records.singleOrNull()?.tlsClientHelloParsed == true
+                }.single()
+            }
+            assertEquals("lionfoxtechhub.net", flow.tlsSniHost)
+        } finally {
+            gateway.close()
+            mockProxy.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun verifiesProxyAuthenticationHeaderAndDomainFronting() {
         val mockProxy = ServerSocket(0)
         val executor = Executors.newSingleThreadExecutor()
@@ -371,6 +421,17 @@ class HttpConnectSocksGatewayTest {
         serverHost = "127.0.0.1",
         serverPort = port
     )
+
+    private fun clientHelloRecord(serverName: String): ByteArray {
+        val name = serverName.toByteArray(Charsets.US_ASCII)
+        val nameEntry = byteArrayOf(0, (name.size shr 8).toByte(), name.size.toByte()) + name
+        val nameList = byteArrayOf((nameEntry.size shr 8).toByte(), nameEntry.size.toByte()) + nameEntry
+        val extension = byteArrayOf(0, 0, (nameList.size shr 8).toByte(), nameList.size.toByte()) + nameList
+        val body = byteArrayOf(3, 3) + ByteArray(32) + byteArrayOf(0) +
+                byteArrayOf(0, 2, 0x13, 0x01, 1, 0, 0, extension.size.toByte()) + extension
+        val handshake = byteArrayOf(1, (body.size shr 16).toByte(), (body.size shr 8).toByte(), body.size.toByte()) + body
+        return byteArrayOf(22, 3, 3, (handshake.size shr 8).toByte(), handshake.size.toByte()) + handshake
+    }
 
     private object AllowSocketsProtector : SocketProtector {
         override fun protect(socket: Socket) = true

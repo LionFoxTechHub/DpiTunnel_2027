@@ -180,7 +180,7 @@ fun ConfigsScreen(
                     )
                 )
 
-                TunnelProtocol.entries.forEach { proto ->
+                TunnelProtocol.productionProtocols.forEach { proto ->
                     val count = profiles.count { it.protocol == proto }
                     FilterChip(
                         selected = activeFilter == proto,
@@ -207,12 +207,20 @@ fun ConfigsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.FilterAltOff,
+                            imageVector = if (profiles.isEmpty()) Icons.Default.Dns else Icons.Default.FilterAltOff,
                             contentDescription = null,
                             tint = TextMuted,
                             modifier = Modifier.size(48.dp)
                         )
-                        Text("No configs matching your filter", color = TextSecondary, fontSize = 14.sp)
+                        Text(
+                            if (profiles.isEmpty()) {
+                                "No profiles yet. Import or create an HTTP Tweak profile to continue."
+                            } else {
+                                "No configs matching your filter"
+                            },
+                            color = TextSecondary,
+                            fontSize = 14.sp
+                        )
                     }
                 }
             } else {
@@ -223,7 +231,7 @@ fun ConfigsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(filteredProfiles, key = { it.id }) { profile ->
-                        val isSelected = profile.id == selectedProfile.id
+                        val isSelected = profile.id == selectedProfile?.id
                         ConfigItemCard(
                             profile = profile,
                             isSelected = isSelected,
@@ -259,7 +267,7 @@ fun ConfigsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Paste a tunnel link (vless://, vmess://, ss://, trojan://, hy2://, http://) or DpiTunnel JSON:",
+                        text = "Paste an HTTP/HTTPS proxy link or an HTTP Tweak JSON profile:",
                         fontSize = 12.sp,
                         color = TextSecondary
                     )
@@ -269,7 +277,7 @@ fun ConfigsScreen(
                             importInput = it
                             importError = false
                         },
-                        placeholder = { Text("vless://...@...:443 or {...}", fontSize = 11.sp, color = TextMuted) },
+                        placeholder = { Text("http://proxy.example:8080 or {...}", fontSize = 11.sp, color = TextMuted) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(130.dp),
@@ -282,7 +290,7 @@ fun ConfigsScreen(
                         isError = importError
                     )
                     if (importError) {
-                        Text("Invalid format. Please check link syntax.", color = NeonRed, fontSize = 11.sp)
+                        Text("Invalid or unsupported HTTP profile. Check its name, host, and port.", color = NeonRed, fontSize = 11.sp)
                     }
                 }
             },
@@ -318,9 +326,14 @@ fun ConfigsScreen(
             initialProfile = profileToEdit,
             onDismiss = { showEditDialog = false },
             onSave = { updated ->
-                viewModel.saveProfile(updated)
-                showEditDialog = false
-                Toast.makeText(context, "Saved ${updated.name}", Toast.LENGTH_SHORT).show()
+                val result = viewModel.saveProfile(updated)
+                if (result.isSuccess) {
+                    showEditDialog = false
+                    Toast.makeText(context, "Saved ${updated.name}", Toast.LENGTH_SHORT).show()
+                    null
+                } else {
+                    result.exceptionOrNull()?.message ?: "Invalid HTTP Tweak profile"
+                }
             }
         )
     }
@@ -498,17 +511,17 @@ private fun ConfigItemCard(
 private fun AddEditConfigDialog(
     initialProfile: TunnelProfile?,
     onDismiss: () -> Unit,
-    onSave: (TunnelProfile) -> Unit
+    onSave: (TunnelProfile) -> String?
 ) {
-    var name by remember { mutableStateOf(initialProfile?.name ?: "Custom DPI Node") }
-    var protocol by remember { mutableStateOf(initialProfile?.protocol ?: TunnelProtocol.VLESS) }
-    var host by remember { mutableStateOf(initialProfile?.serverHost ?: "127.0.0.1") }
-    var port by remember { mutableStateOf((initialProfile?.serverPort ?: 443).toString()) }
+    var name by remember { mutableStateOf(initialProfile?.name ?: "") }
+    var host by remember { mutableStateOf(initialProfile?.serverHost ?: "") }
+    var port by remember { mutableStateOf(initialProfile?.serverPort?.toString() ?: "") }
     var uuid by remember { mutableStateOf(initialProfile?.uuidOrPassword ?: "") }
-    var countryCode by remember { mutableStateOf(initialProfile?.countryCode ?: "US") }
-    var cityName by remember { mutableStateOf(initialProfile?.cityName ?: "Custom") }
-    var sniHost by remember { mutableStateOf(initialProfile?.dpiTweak?.sniHost ?: "cloudflare.com") }
-    var fragMode by remember { mutableStateOf(initialProfile?.dpiTweak?.tcpFragmentMode ?: TcpFragmentMode.SPLIT_AT_SNI) }
+    var countryCode by remember { mutableStateOf(initialProfile?.countryCode ?: "") }
+    var cityName by remember { mutableStateOf(initialProfile?.cityName ?: "") }
+    var sniHost by remember { mutableStateOf(initialProfile?.dpiTweak?.sniHost ?: "") }
+    var fragMode by remember { mutableStateOf(initialProfile?.dpiTweak?.tcpFragmentMode ?: TcpFragmentMode.NONE) }
+    var saveError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -528,21 +541,7 @@ private fun AddEditConfigDialog(
                     singleLine = true
                 )
 
-                Text("Protocol", fontSize = 12.sp, color = TextMuted)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TunnelProtocol.entries.forEach { p ->
-                        FilterChip(
-                            selected = protocol == p,
-                            onClick = { protocol = p },
-                            label = { Text(p.displayName, fontSize = 11.sp) }
-                        )
-                    }
-                }
+                Text("Protocol: HTTP Tweak", fontSize = 12.sp, color = CyanNeon)
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -611,6 +610,7 @@ private fun AddEditConfigDialog(
                             Text(mode.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                             Text(mode.description, fontSize = 10.sp, color = TextMuted)
                         }
+                        saveError?.let { Text(it, color = NeonRed, fontSize = 12.sp) }
                     }
                 }
             }
@@ -618,26 +618,26 @@ private fun AddEditConfigDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val portInt = port.toIntOrNull() ?: protocol.defaultPort
+                    val portInt = port.toIntOrNull() ?: 0
                     val newProfile = (initialProfile ?: TunnelProfile(
                         name = name,
-                        protocol = protocol,
+                        protocol = TunnelProtocol.HTTP,
                         serverHost = host,
                         isCustom = true
                     )).copy(
                         name = name,
-                        protocol = protocol,
+                        protocol = TunnelProtocol.HTTP,
                         serverHost = host,
                         serverPort = portInt,
                         uuidOrPassword = uuid,
-                        countryCode = countryCode.ifEmpty { "US" },
+                        countryCode = countryCode,
                         cityName = cityName,
-                        dpiTweak = (initialProfile?.dpiTweak ?: DpiTweakSettings()).copy(
+                        dpiTweak = (initialProfile?.dpiTweak ?: DpiTweakSettings(sniHost = "")).copy(
                             sniHost = sniHost,
                             tcpFragmentMode = fragMode
                         )
                     )
-                    onSave(newProfile)
+                    saveError = onSave(newProfile)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = CyanNeon, contentColor = Color(0xFF00363D))
             ) {

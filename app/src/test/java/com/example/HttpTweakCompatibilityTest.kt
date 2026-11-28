@@ -161,9 +161,9 @@ class HttpTweakCompatibilityTest {
     fun testConfigurationProfileValidation() {
         val validProfile = TunnelProfile(
             name = "Valid Server",
-            protocol = TunnelProtocol.SSH,
-            serverHost = "10.0.0.1",
-            serverPort = 22
+            protocol = TunnelProtocol.HTTP,
+            serverHost = "proxy.example",
+            serverPort = 8080
         )
         val validResult = ConfigurationRepository.validateProfile(validProfile)
         assertTrue(validResult.isValid)

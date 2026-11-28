@@ -50,7 +50,6 @@ class MainActivity : ComponentActivity() {
             DpiTunnelTheme {
                 val context = LocalContext.current
                 val vpnState by viewModel.vpnState.collectAsState()
-                val selectedProfile by viewModel.selectedProfile.collectAsState()
                 val currentTab by viewModel.currentTab.collectAsState()
 
                 // Activity Result Launcher for VPN Permission

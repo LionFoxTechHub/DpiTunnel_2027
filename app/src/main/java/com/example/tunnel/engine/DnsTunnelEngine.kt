@@ -42,9 +42,11 @@ class DnsTunnelEngine : TunnelEngine {
         trafficMeter.reset()
 
         val profile = config.profile
-        val dnsServer = profile.serverHost.trim().ifBlank { "1.1.1.1" }
+        val dnsServer = profile.serverHost.trim()
+        require(dnsServer.isNotEmpty()) { "SlowDNS server must be configured" }
         val dnsPort = if (profile.serverPort > 0) profile.serverPort else 53
-        val tunnelDomain = profile.uuidOrPassword.trim().ifBlank { "t.dpitunnel.net" }
+        val tunnelDomain = profile.uuidOrPassword.trim()
+        require(tunnelDomain.isNotEmpty()) { "SlowDNS domain must be configured" }
 
         try {
             _state.value = EngineState.Connecting("Binding UDP DNS Tunnel to $dnsServer:$dnsPort...")

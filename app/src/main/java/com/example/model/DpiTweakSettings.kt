@@ -15,10 +15,10 @@ enum class DohProvider(val displayName: String, val endpoint: String) {
 }
 
 data class DpiTweakSettings(
-    val sniHost: String = "cloudflare.com",
+    val sniHost: String = "",
     val tcpFragmentMode: TcpFragmentMode = TcpFragmentMode.SPLIT_AT_SNI,
     val fragmentDelayMs: Long = 15L,
-    val fakeHttpRequest: Boolean = true,
+    val fakeHttpRequest: Boolean = false,
     val httpPayload: String = DEFAULT_PAYLOAD,
     val dohProvider: DohProvider = DohProvider.CLOUDFLARE,
     val tlsAlpn: String = "h2,http/1.1",

@@ -27,6 +27,8 @@ data class HttpConnectFlowState(
     val httpConnectSent: Boolean = false,
     val httpResponseReceived: Boolean = false,
     val bidirectionalDataObserved: Boolean = false,
+    val tlsClientHelloParsed: Boolean = false,
+    val tlsSniHost: String? = null,
     val upstreamSocketProtected: Boolean? = null,
     val closed: Boolean = false,
     val readinessProbe: Boolean = false,

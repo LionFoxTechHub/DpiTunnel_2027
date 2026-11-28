@@ -1,12 +1,15 @@
 package com.example.tunnel.payload
 
 import java.nio.charset.StandardCharsets
+import java.security.SecureRandom
 
 /**
  * Payload engine providing full functional compatibility with HTTP Tweak / HTTP Injector payloads.
  * Evaluates dynamic tokens, custom HTTP methods, headers, and bug hosts.
  */
 object PayloadBuilder {
+
+    private val secureRandom = SecureRandom()
 
     const val DEFAULT_CONNECT_PAYLOAD =
         "CONNECT [host_port] HTTP/1.1[crlf]Host: [host][crlf]X-Forwarded-For: [host][crlf]User-Agent: [ua][crlf]Connection: Upgrade[crlf][crlf]"
@@ -86,8 +89,7 @@ object PayloadBuilder {
         val effectiveBugHostPort = "$effectiveBugHost:$effectivePort"
 
         // Generate dynamic 16-byte base64 nonce for Sec-WebSocket-Key
-        val nonceBytes = ByteArray(16) { (1..127).random().toByte() }
-        val rawNonce = encodeBase64(nonceBytes)
+        val rawNonce = generateNonce()
 
         // Proxy Auth token
         val authHeader = if (!proxyUsername.isNullOrEmpty()) {
@@ -135,6 +137,12 @@ object PayloadBuilder {
         } catch (_: Throwable) {
             android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
         }
+    }
+
+    fun generateNonce(): String {
+        val bytes = ByteArray(16)
+        secureRandom.nextBytes(bytes)
+        return encodeBase64(bytes)
     }
 
     /**

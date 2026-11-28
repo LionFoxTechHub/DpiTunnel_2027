@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.DpiObfuscationEngine
 import com.example.model.*
+import com.example.ui.AppTab
 import com.example.ui.MainViewModel
 import com.example.ui.theme.*
 
@@ -39,18 +40,38 @@ fun DpiTweaksScreen(
     val probeResult by viewModel.probeResult.collectAsState()
     val context = LocalContext.current
     val scrollState = rememberScrollState()
+    val profile = selectedProfile
 
-    var sniHost by remember(selectedProfile) { mutableStateOf(selectedProfile.dpiTweak.sniHost) }
-    var tcpMode by remember(selectedProfile) { mutableStateOf(selectedProfile.dpiTweak.tcpFragmentMode) }
-    var fragmentDelay by remember(selectedProfile) { mutableFloatStateOf(selectedProfile.dpiTweak.fragmentDelayMs.toFloat()) }
-    var fakeHttp by remember(selectedProfile) { mutableStateOf(selectedProfile.dpiTweak.fakeHttpRequest) }
-    var payloadText by remember(selectedProfile) { mutableStateOf(selectedProfile.dpiTweak.httpPayload) }
-    var dohProvider by remember(selectedProfile) { mutableStateOf(selectedProfile.dpiTweak.dohProvider) }
-    var badChecksum by remember(selectedProfile) { mutableStateOf(selectedProfile.dpiTweak.badChecksumEvasion) }
-    var quicPadding by remember(selectedProfile) { mutableStateOf(selectedProfile.dpiTweak.quicJunkPadding) }
+    if (profile == null) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text("No HTTP Tweak profile selected", color = TextPrimary, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text("Import or create a profile, then select it before editing DPI tweaks.", color = TextSecondary)
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = { viewModel.setTab(AppTab.CONFIGS) }) {
+                Text("Open Profiles")
+            }
+        }
+        return
+    }
+
+    var sniHost by remember(profile) { mutableStateOf(profile.dpiTweak.sniHost) }
+    var tcpMode by remember(profile) { mutableStateOf(profile.dpiTweak.tcpFragmentMode) }
+    var fragmentDelay by remember(profile) { mutableFloatStateOf(profile.dpiTweak.fragmentDelayMs.toFloat()) }
+    var fakeHttp by remember(profile) { mutableStateOf(profile.dpiTweak.fakeHttpRequest) }
+    var payloadText by remember(profile) { mutableStateOf(profile.dpiTweak.httpPayload) }
+    var dohProvider by remember(profile) { mutableStateOf(profile.dpiTweak.dohProvider) }
+    var badChecksum by remember(profile) { mutableStateOf(profile.dpiTweak.badChecksumEvasion) }
+    var quicPadding by remember(profile) { mutableStateOf(profile.dpiTweak.quicJunkPadding) }
 
     fun applyChanges() {
-        val updated = selectedProfile.dpiTweak.copy(
+        val updated = profile.dpiTweak.copy(
             sniHost = sniHost,
             tcpFragmentMode = tcpMode,
             fragmentDelayMs = fragmentDelay.toLong(),
@@ -61,7 +82,7 @@ fun DpiTweaksScreen(
             quicJunkPadding = quicPadding
         )
         viewModel.updateDpiTweak(updated)
-        Toast.makeText(context, "DPI Tweaks Applied to ${selectedProfile.name}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "DPI Tweaks Applied to ${profile.name}", Toast.LENGTH_SHORT).show()
     }
 
     Column(
@@ -85,7 +106,7 @@ fun DpiTweaksScreen(
                     color = CyanNeon
                 )
                 Text(
-                    text = "Custom bypass parameters for ${selectedProfile.name}",
+                    text = "Custom bypass parameters for ${profile.name}",
                     fontSize = 12.sp,
                     color = TextSecondary
                 )
@@ -240,23 +261,11 @@ fun DpiTweaksScreen(
                     singleLine = true
                 )
 
-                // Quick presets
-                Text(text = "Popular Zero-Rated / Fronting Hosts:", fontSize = 11.sp, color = TextMuted)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val presets = listOf("cloudflare.com", "zoom.us", "speedtest.net", "freefiremobile.com", "fast.com", "microsoft.com")
-                    presets.forEach { preset ->
-                        FilterChip(
-                            selected = sniHost == preset,
-                            onClick = { sniHost = preset },
-                            label = { Text(preset, fontSize = 10.sp) }
-                        )
-                    }
-                }
+                Text(
+                    text = "Optional. Set this only to a hostname authorized for your configured proxy.",
+                    fontSize = 11.sp,
+                    color = TextMuted
+                )
             }
         }
 
@@ -429,11 +438,11 @@ fun DpiTweaksScreen(
                     )
 
                     // Live expanded preview
-                    val expandedPreview = remember(payloadText, selectedProfile) {
+                    val expandedPreview = remember(payloadText, profile) {
                         DpiObfuscationEngine.expandPayload(
                             payloadText,
-                            selectedProfile.serverHost,
-                            selectedProfile.serverPort,
+                            profile.serverHost,
+                            profile.serverPort,
                             "Mozilla/5.0 (Mobile; DPI-Bypass)"
                         )
                     }

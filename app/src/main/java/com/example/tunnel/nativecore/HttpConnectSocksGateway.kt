@@ -299,9 +299,10 @@ class HttpConnectSocksGateway(
     ) {
         val uploadedBytes = AtomicLong(0L)
         val downloadedBytes = AtomicLong(0L)
+        val clientHelloInspector = TlsClientHelloInspector()
 
         val reverse = executor.submit {
-            copyStream(upstreamInput, clientOutput) { bytes ->
+            copyStream(upstreamInput, clientOutput) { _, bytes ->
                 val count = downloadedBytes.addAndGet(bytes.toLong())
                 updateFlow(flowId) {
                     val uploaded = uploadedBytes.get()
@@ -316,7 +317,7 @@ class HttpConnectSocksGateway(
         }
         try {
             val upstreamOutput = BufferedOutputStream(upstream.getOutputStream())
-            copyStream(clientInput, upstreamOutput) { bytes ->
+            copyStream(clientInput, upstreamOutput) { buffer, bytes ->
                 val count = uploadedBytes.addAndGet(bytes.toLong())
                 updateFlow(flowId) {
                     val downloaded = downloadedBytes.get()
@@ -325,6 +326,14 @@ class HttpConnectSocksGateway(
                         stage = if (downloaded > 0L) HttpConnectFlowStage.BIDIRECTIONAL_DATA else it.stage,
                         bidirectionalDataObserved = it.bidirectionalDataObserved || downloaded > 0L
                     )
+                }
+                clientHelloInspector.offer(buffer, bytes)?.let { hello ->
+                    updateFlow(flowId) {
+                        it.copy(
+                            tlsClientHelloParsed = hello.parsed,
+                            tlsSniHost = hello.serverName
+                        )
+                    }
                 }
             }
             upstream.shutdownOutput()
@@ -380,7 +389,11 @@ class HttpConnectSocksGateway(
         }
     }
 
-    private fun copyStream(input: java.io.InputStream, output: java.io.OutputStream, onBytes: (Int) -> Unit) {
+    private fun copyStream(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        onBytes: (ByteArray, Int) -> Unit
+    ) {
         val buffer = ByteArray(8 * 1024)
         while (true) {
             val count = input.read(buffer)
@@ -388,7 +401,7 @@ class HttpConnectSocksGateway(
             if (count == 0) continue
             output.write(buffer, 0, count)
             output.flush()
-            onBytes(count)
+            onBytes(buffer, count)
         }
     }
 

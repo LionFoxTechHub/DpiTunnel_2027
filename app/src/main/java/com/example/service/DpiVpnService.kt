@@ -27,6 +27,7 @@ import com.example.tunnel.HttpDataPathTestRequest
 import com.example.tunnel.SocketProtector
 import com.example.tunnel.TunnelOrchestrator
 import com.example.tunnel.engine.HttpProxyEngine
+import com.example.tunnel.repository.ConfigurationRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,8 @@ class DpiVpnService : VpnService(), SocketProtector {
     private lateinit var lifecycleCoordinator: TunnelLifecycleCoordinator
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var tunDnsServers: List<String> = emptyList()
 
     override fun protect(socket: Socket): Boolean = super.protect(socket)
     override fun protect(socket: DatagramSocket): Boolean = super.protect(socket)
@@ -86,7 +89,7 @@ class DpiVpnService : VpnService(), SocketProtector {
         connectionSession = VpnConnectionSession(
             establishTun = ::establishTun,
             startTunnel = { profile, tun ->
-                orchestrator.startTunnel(profile, tun, TUN_MTU, false, DNS_SERVERS)
+                orchestrator.startTunnel(profile, tun, TUN_MTU, false, tunDnsServers)
             },
             stopTunnel = { reason -> orchestrator.stopTunnel(reason) },
             onTunEstablished = {
@@ -149,8 +152,24 @@ class DpiVpnService : VpnService(), SocketProtector {
         if (intent?.action != null && intent.action != ACTION_CONNECT) return START_NOT_STICKY
 
         val profileId = intent?.getStringExtra(EXTRA_PROFILE_ID)
-        val profile = TunnelRepository.profiles.value.firstOrNull { it.id == profileId }
-            ?: TunnelRepository.selectedProfile.value
+        val profile = if (profileId != null) {
+            TunnelRepository.profiles.value.firstOrNull { it.id == profileId }
+        } else {
+            TunnelRepository.selectedProfile.value
+        }
+        if (profile == null) {
+            addLog(LogLevel.ERROR, "VPN_SERVICE", "No saved profile is explicitly selected")
+            publishStage(VpnStage.FAILED)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val validation = ConfigurationRepository.validateProfile(profile)
+        if (!validation.isValid) {
+            addLog(LogLevel.ERROR, "VPN_SERVICE", "Selected profile is invalid: ${validation.errorMessage}")
+            publishStage(VpnStage.FAILED)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         connectTunnel(profile)
         return START_STICKY
     }
@@ -186,11 +205,14 @@ class DpiVpnService : VpnService(), SocketProtector {
             val builder = Builder()
                 .setSession("DpiTunnel [${profile.protocol.shortName}]")
                 .addAddress(TUN_ADDRESS, 24)
-                .addDnsServer(DNS_SERVERS[0])
-                .addDnsServer(DNS_SERVERS[1])
                 .addRoute("0.0.0.0", 0)
                 .setMtu(TUN_MTU)
 
+            tunDnsServers = systemDnsServers()
+            tunDnsServers.forEach(builder::addDnsServer)
+            if (tunDnsServers.isEmpty()) {
+                addLog(LogLevel.WARN, "TUN", "No DNS servers are configured on the active network")
+            }
             builder.establish()
         }
         if (pfd == null) {
@@ -232,6 +254,16 @@ class DpiVpnService : VpnService(), SocketProtector {
         super.onDestroy()
     }
 
+    private fun systemDnsServers(): List<String> {
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork ?: return emptyList()
+        return manager.getLinkProperties(network)
+            ?.dnsServers
+            .orEmpty()
+            .mapNotNull { it.hostAddress?.substringBefore('%') }
+            .distinct()
+    }
+
     private fun publishStage(stage: VpnStage) {
         val status = when (stage) {
             VpnStage.DISCONNECTED, VpnStage.FAILED -> VpnStatus.DISCONNECTED
@@ -246,20 +278,95 @@ class DpiVpnService : VpnService(), SocketProtector {
     private fun runDataPathTest(intent: Intent) {
         val host = intent.getStringExtra(EXTRA_TEST_IPV4).orEmpty()
         val port = intent.getIntExtra(EXTRA_TEST_PORT, -1)
-        val request = intent.getStringExtra(EXTRA_TEST_REQUEST).orEmpty()
+        val tlsPeerHost = intent.getStringExtra(EXTRA_TLS_PEER_HOST).orEmpty()
+        val sniHost = intent.getStringExtra(EXTRA_TLS_SNI_HOST)
+        val httpHost = intent.getStringExtra(EXTRA_HTTP_HOST).orEmpty()
+        val requestPath = intent.getStringExtra(EXTRA_HTTP_PATH) ?: "/"
         val expectedBody = intent.getStringExtra(EXTRA_TEST_EXPECTED_BODY).orEmpty()
+        val testName = intent.getStringExtra(EXTRA_TEST_NAME) ?: "TLS endpoint test"
         serviceScope.launch(Dispatchers.IO) {
             val result = orchestrator.verifyDataPath(
-                HttpDataPathTestRequest(host, port, request, expectedBody)
-            )
-            result.onSuccess {
-                addLog(
-                    LogLevel.INFO,
-                    "DATA_PATH",
-                    "Controlled flow verified: $host:$port, upload +${it.uploadBytesDelta} B, download +${it.downloadBytesDelta} B"
+                HttpDataPathTestRequest(
+                    destinationIpv4 = host,
+                    destinationPort = port,
+                    tlsPeerHost = tlsPeerHost,
+                    sniHost = sniHost,
+                    httpHostHeader = httpHost,
+                    requestPath = requestPath,
+                    expectedResponseBody = expectedBody
                 )
-            }.onFailure {
-                addLog(LogLevel.ERROR, "DATA_PATH", "Controlled flow failed: ${it.message}")
+            )
+            result.onSuccess { evidence ->
+                val socksStatus = when {
+                    evidence.flowId == null -> "BLOCKED"
+                    evidence.socks5Negotiated -> "PASS"
+                    else -> "FAIL"
+                }
+                val connectStatus = when {
+                    evidence.connectResponseStatus == null -> "BLOCKED"
+                    evidence.connectAccepted -> "PASS"
+                    else -> "FAIL"
+                }
+                val tlsStatus = when {
+                    !evidence.tlsAttempted -> "BLOCKED"
+                    evidence.tlsHandshakeSuccessful -> "PASS"
+                    else -> "FAIL"
+                }
+                val certStatus = when {
+                    !evidence.tlsAttempted -> "BLOCKED"
+                    evidence.certificateValidated -> "PASS"
+                    else -> "FAIL"
+                }
+                val sniStatus = when {
+                    evidence.flowId == null -> "BLOCKED"
+                    !evidence.wireSniObserved -> "BLOCKED"
+                    evidence.sniMatchesExpected -> "PASS"
+                    else -> "FAIL"
+                }
+                val httpStatus = when {
+                    !evidence.tlsHandshakeSuccessful -> "BLOCKED"
+                    evidence.httpResponseStatus in 200..599 -> "PASS"
+                    else -> "FAIL"
+                }
+                val http2xxStatus = when {
+                    evidence.httpResponseStatus == null -> "BLOCKED"
+                    evidence.httpResponseStatus in 200..299 -> "PASS"
+                    else -> "FAIL"
+                }
+                val bodyStatus = when {
+                    evidence.httpResponseStatus == null -> "BLOCKED"
+                    evidence.expectedBodyMatched -> "PASS"
+                    else -> "FAIL"
+                }
+                addLog(
+                    if (evidence.tunnelPathVerified) LogLevel.INFO else LogLevel.ERROR,
+                    "TLS_PROBE",
+                    "$testName destination=${evidence.destination}; " +
+                        "SOCKS5=$socksStatus; " +
+                        "HTTP_CONNECT=${evidence.connectResponseStatus ?: "none"} $connectStatus; " +
+                        "TCP=${if (evidence.tcpConnected) "PASS" else "FAIL"}; " +
+                        "TLS_HANDSHAKE=$tlsStatus; " +
+                        "SNI_CONFIGURED=${evidence.sniSent ?: "none"}; " +
+                        "WIRE_SNI=${evidence.wireSniHost ?: "none"} " +
+                        "OBSERVATION=${if (evidence.wireSniObserved) sniStatus else "BLOCKED"}; " +
+                        "CERT_VALIDATION=$certStatus; " +
+                        "subject=${evidence.certificateSubject ?: "unavailable"}; " +
+                        "SAN=${evidence.certificateSans.joinToString("|").ifBlank { "unavailable" }}; " +
+                        "HTTP_STATUS=${evidence.httpResponseStatus ?: "none"} RESPONSE=$httpStatus 2XX=$http2xxStatus; " +
+                        "BODY_MATCH=$bodyStatus; " +
+                        "CONTROL_SOCKET_PROTECTED=${evidence.controlledSocketProtected}; " +
+                        "UPSTREAM_PROXY_SOCKET_PROTECTED=${evidence.upstreamProxySocketProtected}; " +
+                        "uploadDelta=${evidence.uploadBytesDelta}; downloadDelta=${evidence.downloadBytesDelta}; " +
+                        "HEV_TX=${evidence.hevTxBytesBefore}->${evidence.hevTxBytesAfter}; " +
+                        "HEV_RX=${evidence.hevRxBytesBefore}->${evidence.hevRxBytesAfter}; " +
+                        "flowId=${evidence.flowId ?: "none"}; " +
+                        "tunnelPath=${if (evidence.tunnelPathVerified) "PASS" else "FAIL"}; " +
+                        "tlsFailure=${evidence.tlsFailure ?: "none"}; " +
+                        "probeFailure=${evidence.probeFailure ?: "none"}; " +
+                        "body=${evidence.responseBody ?: "unavailable"}"
+                )
+            }.onFailure { failure ->
+                addLog(LogLevel.ERROR, "TLS_PROBE", "$testName BLOCKED: ${failure.message}")
             }
         }
     }
@@ -317,12 +424,15 @@ class DpiVpnService : VpnService(), SocketProtector {
         const val EXTRA_PROFILE_ID = "extra_profile_id"
         const val EXTRA_TEST_IPV4 = "extra_test_ipv4"
         const val EXTRA_TEST_PORT = "extra_test_port"
-        const val EXTRA_TEST_REQUEST = "extra_test_request"
+        const val EXTRA_TEST_NAME = "extra_test_name"
+        const val EXTRA_TLS_PEER_HOST = "extra_tls_peer_host"
+        const val EXTRA_TLS_SNI_HOST = "extra_tls_sni_host"
+        const val EXTRA_HTTP_HOST = "extra_http_host"
+        const val EXTRA_HTTP_PATH = "extra_http_path"
         const val EXTRA_TEST_EXPECTED_BODY = "extra_test_expected_body"
 
         private const val TUN_MTU = 1400
         private const val TUN_ADDRESS = "10.8.0.2"
-        private val DNS_SERVERS = listOf("1.1.1.1", "8.8.8.8")
 
         private val _vpnState = MutableStateFlow(VpnState())
         val vpnState: StateFlow<VpnState> = _vpnState.asStateFlow()
@@ -344,18 +454,26 @@ class DpiVpnService : VpnService(), SocketProtector {
                 action = ACTION_DISCONNECT
             }
 
-            fun verifyDataPath(
+            fun verifyTlsEndpoint(
                 context: Context,
+                testName: String,
                 destinationIpv4: String,
                 destinationPort: Int,
-                request: String,
+                tlsPeerHost: String,
+                sniHost: String?,
+                httpHostHeader: String,
+                requestPath: String,
                 expectedResponseBody: String
             ) {
                 val intent = Intent(context, DpiVpnService::class.java).apply {
                     action = ACTION_VERIFY_DATA_PATH
+                    putExtra(EXTRA_TEST_NAME, testName)
                     putExtra(EXTRA_TEST_IPV4, destinationIpv4)
                     putExtra(EXTRA_TEST_PORT, destinationPort)
-                    putExtra(EXTRA_TEST_REQUEST, request)
+                    putExtra(EXTRA_TLS_PEER_HOST, tlsPeerHost)
+                    putExtra(EXTRA_TLS_SNI_HOST, sniHost)
+                    putExtra(EXTRA_HTTP_HOST, httpHostHeader)
+                    putExtra(EXTRA_HTTP_PATH, requestPath)
                     putExtra(EXTRA_TEST_EXPECTED_BODY, expectedResponseBody)
                 }
                 context.startService(intent)

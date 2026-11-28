@@ -9,6 +9,7 @@ import com.example.engine.DpiObfuscationEngine
 import com.example.engine.DpiProbeResult
 import com.example.model.*
 import com.example.service.DpiVpnService
+import com.example.tunnel.repository.ConfigurationRepository
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -24,7 +25,7 @@ class MainViewModel : ViewModel() {
 
     val vpnState: StateFlow<VpnState> = DpiVpnService.vpnState
     val profiles: StateFlow<List<TunnelProfile>> = TunnelRepository.profiles
-    val selectedProfile: StateFlow<TunnelProfile> = TunnelRepository.selectedProfile
+    val selectedProfile: StateFlow<TunnelProfile?> = TunnelRepository.selectedProfile
 
     private val _currentTab = MutableStateFlow(AppTab.HOME)
     val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
@@ -58,7 +59,7 @@ class MainViewModel : ViewModel() {
     val killSwitchEnabled = MutableStateFlow(false)
     val mtuSize = MutableStateFlow(1400)
     val autoReconnect = MutableStateFlow(true)
-    val dnsFallback = MutableStateFlow("1.1.1.1, 8.8.8.8")
+    val dnsFallback = MutableStateFlow("")
 
     fun setTab(tab: AppTab) {
         _currentTab.value = tab
@@ -68,8 +69,8 @@ class MainViewModel : ViewModel() {
         _protocolFilter.value = protocol
     }
 
-    fun selectProfile(profile: TunnelProfile) {
-        TunnelRepository.selectProfile(profile)
+    fun selectProfile(profile: TunnelProfile): Boolean {
+        return TunnelRepository.selectProfile(profile)
     }
 
     fun toggleVpn(context: Context, prepareVpnLauncher: () -> Unit) {
@@ -77,6 +78,20 @@ class MainViewModel : ViewModel() {
         if (currentState.isConnected || currentState.isTransitioning) {
             DpiVpnService.stop(context)
         } else {
+            val profile = selectedProfile.value
+            if (profile == null) {
+                android.widget.Toast.makeText(context, "Import or create an HTTP Tweak profile first", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            val validation = ConfigurationRepository.validateProfile(profile)
+            if (!validation.isValid) {
+                android.widget.Toast.makeText(
+                    context,
+                    validation.errorMessage ?: "Invalid HTTP Tweak profile",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
             val vpnIntent = VpnService.prepare(context)
             if (vpnIntent != null) {
                 // Requires system prompt for VPN authorization
@@ -88,13 +103,23 @@ class MainViewModel : ViewModel() {
     }
 
     fun startVpn(context: Context) {
-        val profile = selectedProfile.value
-        DpiVpnService.start(context, profile)
+        selectedProfile.value?.let { profile ->
+            val validation = ConfigurationRepository.validateProfile(profile)
+            if (validation.isValid) {
+                DpiVpnService.start(context, profile)
+            } else {
+                android.widget.Toast.makeText(
+                    context,
+                    validation.errorMessage ?: "Invalid HTTP Tweak profile",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
 
     fun pingSelectedProfile() {
         viewModelScope.launch {
-            val profile = selectedProfile.value
+            val profile = selectedProfile.value ?: return@launch
             TunnelRepository.pingProfile(profile)
         }
     }
@@ -116,7 +141,10 @@ class MainViewModel : ViewModel() {
         viewModelScope.launch {
             _isProbing.value = true
             _probeResult.value = null
-            val profile = selectedProfile.value
+            val profile = selectedProfile.value ?: run {
+                _isProbing.value = false
+                return@launch
+            }
             val host = targetHost ?: profile.serverHost
             val result = DpiObfuscationEngine.runDpiProbe(
                 targetHost = host,
@@ -132,16 +160,22 @@ class MainViewModel : ViewModel() {
 
     fun importConfig(text: String): Boolean {
         val imported = TunnelRepository.importConfigFromString(text) ?: return false
-        TunnelRepository.addCustomProfile(imported)
-        return true
+        return TunnelRepository.addCustomProfile(imported)
     }
 
-    fun saveProfile(profile: TunnelProfile) {
+    fun saveProfile(profile: TunnelProfile): Result<Unit> {
+        val validation = ConfigurationRepository.validateProfile(profile)
+        if (!validation.isValid) {
+            return Result.failure(IllegalArgumentException(validation.errorMessage))
+        }
         if (profiles.value.any { it.id == profile.id }) {
             TunnelRepository.updateProfile(profile)
         } else {
-            TunnelRepository.addCustomProfile(profile)
+            if (!TunnelRepository.addCustomProfile(profile)) {
+                return Result.failure(IllegalArgumentException("Profile could not be saved"))
+            }
         }
+        return Result.success(Unit)
     }
 
     fun deleteProfile(id: String) {
@@ -149,7 +183,7 @@ class MainViewModel : ViewModel() {
     }
 
     fun updateDpiTweak(newTweak: DpiTweakSettings) {
-        val current = selectedProfile.value
+        val current = selectedProfile.value ?: return
         val updated = current.copy(dpiTweak = newTweak)
         TunnelRepository.updateProfile(updated)
     }

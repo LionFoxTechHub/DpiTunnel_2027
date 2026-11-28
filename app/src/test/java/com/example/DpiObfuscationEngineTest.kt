@@ -11,18 +11,21 @@ class DpiObfuscationEngineTest {
 
     @Test
     fun testPayloadExpansionTokens() {
-        val template = "CONNECT [host_port] HTTP/1.1[crlf]Host: [host][crlf]User-Agent: [ua][crlf][crlf]"
+        val template = "CONNECT [host_port] HTTP/1.1[crlf]Host: [host][crlf]User-Agent: [ua][crlf]Key: [raw][crlf][crlf]"
         val expanded = DpiObfuscationEngine.expandPayload(
             payloadTemplate = template,
-            targetHost = "speedtest.net",
+            targetHost = "destination.example",
             targetPort = 443,
             userAgent = "DpiClient/1.0"
         )
 
-        assertTrue("Expanded payload should contain target host", expanded.contains("Host: speedtest.net"))
-        assertTrue("Expanded payload should contain host_port", expanded.contains("CONNECT speedtest.net:443 HTTP/1.1"))
+        assertTrue("Expanded payload should contain target host", expanded.contains("Host: destination.example"))
+        assertTrue("Expanded payload should contain host_port", expanded.contains("CONNECT destination.example:443 HTTP/1.1"))
         assertTrue("Expanded payload should contain User-Agent", expanded.contains("User-Agent: DpiClient/1.0"))
         assertTrue("Expanded payload should substitute [crlf] with CRLF", expanded.contains("\r\n"))
+        val nonce = expanded.substringAfter("Key: ").substringBefore("\r\n")
+        assertEquals(16, java.util.Base64.getDecoder().decode(nonce).size)
+        assertNotEquals("dGhlIHNhbXBsZSBub25jZQ==", nonce)
     }
 
     @Test
@@ -40,15 +43,11 @@ class DpiObfuscationEngineTest {
     }
 
     @Test
-    fun testSupportedTunnelProtocolsCount() {
-        assertEquals("Should support all 13 protocols from specifications", 13, TunnelProtocol.entries.size)
-        assertNotNull(TunnelProtocol.valueOf("VLESS"))
-        assertNotNull(TunnelProtocol.valueOf("VMESS"))
-        assertNotNull(TunnelProtocol.valueOf("SHADOWSOCKS"))
-        assertNotNull(TunnelProtocol.valueOf("TROJAN"))
-        assertNotNull(TunnelProtocol.valueOf("HYSTERIA2"))
-        assertNotNull(TunnelProtocol.valueOf("WIREGUARD"))
-        assertNotNull(TunnelProtocol.valueOf("SSH"))
-        assertNotNull(TunnelProtocol.valueOf("SLOWDNS"))
+    fun onlyHttpTweakIsProductionSelectable() {
+        assertEquals(listOf(TunnelProtocol.HTTP), TunnelProtocol.productionProtocols)
+        assertTrue(TunnelProtocol.HTTP.isProductionSupported)
+        TunnelProtocol.entries.filterNot { it == TunnelProtocol.HTTP }.forEach {
+            assertFalse("$it must not be selectable for Phase 1", it.isProductionSupported)
+        }
     }
 }

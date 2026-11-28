@@ -68,6 +68,7 @@ fun HomeScreen(
 ) {
     val vpnState by viewModel.vpnState.collectAsState()
     val selectedProfile by viewModel.selectedProfile.collectAsState()
+    val profile = selectedProfile
     val scrollState = rememberScrollState()
     var showServerSelectorModal by remember { mutableStateOf(false) }
 
@@ -147,6 +148,30 @@ fun HomeScreen(
         // Live Upload/Download Speed
         SpeedMeter(vpnState = vpnState)
 
+        if (profile == null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = CyberCardBg),
+                border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(CyberCardBorder))
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("No profile selected", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(
+                        "Import or create an HTTP Tweak profile, then select it before connecting.",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                    TextButton(onClick = { viewModel.setTab(AppTab.CONFIGS) }) {
+                        Text("Import or Create Profile", color = CyanNeon)
+                    }
+                }
+            }
+        } else {
         // Active Selected Server Card
         Card(
             modifier = Modifier
@@ -169,7 +194,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = selectedProfile.countryFlag,
+                        text = profile.countryFlag,
                         fontSize = 28.sp
                     )
                     Column {
@@ -178,14 +203,14 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = selectedProfile.name,
+                                text = profile.name,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary
                             )
                         }
                         Text(
-                            text = "${selectedProfile.serverHost}:${selectedProfile.serverPort}",
+                            text = "${profile.serverHost}:${profile.serverPort}",
                             fontSize = 11.sp,
                             color = TextMuted
                         )
@@ -196,7 +221,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ProtocolBadge(protocol = selectedProfile.protocol)
+                    ProtocolBadge(protocol = profile.protocol)
                     Icon(
                         imageVector = Icons.Default.ChevronRight,
                         contentDescription = "Switch Server",
@@ -257,7 +282,7 @@ fun HomeScreen(
                     Column {
                         Text(text = "SNI Camouflage", fontSize = 10.sp, color = TextMuted)
                         Text(
-                            text = selectedProfile.dpiTweak.sniHost,
+                            text = profile.dpiTweak.sniHost,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimary
@@ -266,7 +291,7 @@ fun HomeScreen(
                     Column {
                         Text(text = "TCP Fragmentation", fontSize = 10.sp, color = TextMuted)
                         Text(
-                            text = selectedProfile.dpiTweak.tcpFragmentMode.label,
+                            text = profile.dpiTweak.tcpFragmentMode.label,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = NeonEmerald
@@ -275,7 +300,7 @@ fun HomeScreen(
                     Column {
                         Text(text = "DoH Engine", fontSize = 10.sp, color = TextMuted)
                         Text(
-                            text = selectedProfile.dpiTweak.dohProvider.displayName.substringBefore(" "),
+                            text = profile.dpiTweak.dohProvider.displayName.substringBefore(" "),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = ElectricBlue
@@ -284,8 +309,9 @@ fun HomeScreen(
                 }
             }
         }
+        }
 
-        // Supported Tunnels Section matching screenshot 2
+        // HTTP Tweak is the only production profile type.
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -296,37 +322,27 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "SUPPORTED TUNNELS",
+                    text = "SUPPORTED PROFILE",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextSecondary,
                     letterSpacing = 1.sp
                 )
                 Text(
-                    text = "${TunnelProtocol.entries.size} Protocols",
+                    text = "HTTP Tweak",
                     fontSize = 11.sp,
                     color = CyanNeon
                 )
             }
 
-            // Horizontal scroll of all 13 protocols with badges
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TunnelProtocol.entries.forEach { protocol ->
-                    ProtocolBadge(
-                        protocol = protocol,
-                        isSelected = selectedProfile.protocol == protocol,
-                        onClick = {
-                            viewModel.setProtocolFilter(protocol)
-                            viewModel.setTab(AppTab.CONFIGS)
-                        }
-                    )
+            ProtocolBadge(
+                protocol = TunnelProtocol.HTTP,
+                isSelected = selectedProfile?.protocol == TunnelProtocol.HTTP,
+                onClick = {
+                    viewModel.setProtocolFilter(TunnelProtocol.HTTP)
+                    viewModel.setTab(AppTab.CONFIGS)
                 }
-            }
+            )
         }
     }
 
@@ -346,8 +362,15 @@ fun HomeScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (allProfiles.isEmpty()) {
+                        Text(
+                            "No profiles saved. Import or create one from Configs.",
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
                     allProfiles.forEach { profile ->
-                        val isCurrent = profile.id == selectedProfile.id
+                        val isCurrent = profile.id == selectedProfile?.id
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

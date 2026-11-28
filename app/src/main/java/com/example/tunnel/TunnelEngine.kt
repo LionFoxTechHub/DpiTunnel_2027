@@ -65,6 +65,9 @@ data class HttpDataPathTestResult(
     val tlsAttempted: Boolean,
     val tlsHandshakeSuccessful: Boolean,
     val sniSent: String?,
+    val wireSniObserved: Boolean,
+    val wireSniHost: String?,
+    val sniMatchesExpected: Boolean,
     val certificateSubject: String?,
     val certificateSans: List<String>,
     val certificateValidated: Boolean,
@@ -84,7 +87,8 @@ data class HttpDataPathTestResult(
     val tunnelPathVerified: Boolean
         get() = socks5Negotiated && connectAccepted && upstreamProxySocketProtected &&
                 !controlledSocketProtected && tlsHandshakeSuccessful &&
-                certificateValidated && httpResponseStatus in 200..299 && expectedBodyMatched &&
+                certificateValidated && wireSniObserved && sniMatchesExpected &&
+                httpResponseStatus in 200..299 && expectedBodyMatched &&
                 flowId != null && uploadBytesDelta > 0L && downloadBytesDelta > 0L
 }
 
