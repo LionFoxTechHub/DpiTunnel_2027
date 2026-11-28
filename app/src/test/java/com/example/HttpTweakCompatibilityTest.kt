@@ -15,28 +15,34 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
+import java.util.Base64
+import java.util.UUID
 
 class HttpTweakCompatibilityTest {
 
     @Test
     fun testPayloadSubstitution() {
+        val proxyUsername = UUID.randomUUID().toString()
+        val proxyPassword = UUID.randomUUID().toString()
+        val expectedAuthorization = Base64.getEncoder().withoutPadding()
+            .encodeToString("$proxyUsername:$proxyPassword".toByteArray(StandardCharsets.UTF_8))
         val template = "CONNECT [host_port] [protocol][crlf]Host: [host][crlf]X-Fronting-Host: [bug_host][crlf]User-Agent: [ua][crlf]Proxy-Authorization: [auth][crlf][crlf]"
         val result = PayloadBuilder.buildPayload(
             template = template,
-            targetHost = "1.2.3.4",
+            targetHost = "destination.example",
             targetPort = 8080,
-            bugHost = "speedtest.net",
+            bugHost = "fronting.example",
             userAgent = "DpiTunnelClient/1.0",
             protocol = "HTTP/1.1",
-            proxyUsername = "admin",
-            proxyPassword = "secret"
+            proxyUsername = proxyUsername,
+            proxyPassword = proxyPassword
         )
 
-        assertTrue(result.contains("CONNECT 1.2.3.4:8080 HTTP/1.1"))
-        assertTrue(result.contains("Host: 1.2.3.4"))
-        assertTrue(result.contains("X-Fronting-Host: speedtest.net"))
+        assertTrue(result.contains("CONNECT destination.example:8080 HTTP/1.1"))
+        assertTrue(result.contains("Host: destination.example"))
+        assertTrue(result.contains("X-Fronting-Host: fronting.example"))
         assertTrue(result.contains("User-Agent: DpiTunnelClient/1.0"))
-        assertTrue(result.contains("Proxy-Authorization: Basic "))
+        assertTrue(result.contains("Proxy-Authorization: Basic $expectedAuthorization"))
         assertTrue(result.contains("\r\n"))
     }
 
@@ -84,11 +90,11 @@ class HttpTweakCompatibilityTest {
     @Test
     fun testTlsConfigParameters() {
         val config = TlsTransport.TlsConfig(
-            sniHost = "cloudflare.com",
+            sniHost = "fronting.example",
             alpnProtocols = listOf("h2", "http/1.1"),
             allowInsecureCertificates = false
         )
-        assertEquals("cloudflare.com", config.sniHost)
+        assertEquals("fronting.example", config.sniHost)
         assertEquals(2, config.alpnProtocols.size)
         assertFalse(config.allowInsecureCertificates)
     }

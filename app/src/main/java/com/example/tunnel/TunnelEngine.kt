@@ -14,8 +14,7 @@ sealed class EngineState {
 }
 
 /**
- * Common contract for all VPN tunnel engines (Direct Socket / HTTP Injector,
- * Xray-core, sing-box, SSH, and WireGuard).
+ * Common contract for the HEV-backed HTTP Tweak Phase 1 tunnel engine.
  */
 interface TunnelEngine {
     val supportedProtocols: List<TunnelProtocol>

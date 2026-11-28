@@ -6,6 +6,7 @@ import com.example.model.TunnelProfile
 import com.example.model.TunnelProtocol
 import com.example.model.DpiTweakSettings
 import com.example.tunnel.repository.ConfigurationRepository
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -15,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class ProfileConfigurationTest {
@@ -38,14 +40,28 @@ class ProfileConfigurationTest {
 
     @Test
     fun importedProfileIsPreservedPersistedSelectedAndDeletedExplicitly() {
+        val credentials = "${UUID.randomUUID()}:${UUID.randomUUID()}"
+        val rawProfile = JSONObject()
+            .put("name", "Office proxy")
+            .put("protocol", "HTTP")
+            .put("serverHost", "proxy.office.example")
+            .put("serverPort", 3128)
+            .put("uuidOrPassword", credentials)
+            .put("countryCode", "GB")
+            .put("cityName", "London")
+            .put("sniHost", "front.office.example")
+            .put("tcpFragmentMode", "DELAYED_SPLIT")
+            .put("fragmentDelayMs", 20)
+            .put("httpPayload", "CONNECT [host_port] HTTP/1.1[crlf]Host: [host][crlf][crlf]")
+            .toString()
         val imported = TunnelRepository.importConfigFromString(
-            """{"name":"Office proxy","protocol":"HTTP","serverHost":"proxy.office.example","serverPort":3128,"uuidOrPassword":"user:secret","countryCode":"GB","cityName":"London","sniHost":"front.office.example","tcpFragmentMode":"DELAYED_SPLIT","fragmentDelayMs":20,"httpPayload":"CONNECT [host_port] HTTP/1.1[crlf]Host: [host][crlf][crlf]"}"""
+            rawProfile
         )
         assertNotNullProfile(imported)
         val profile = requireNotNull(imported)
         assertEquals("proxy.office.example", profile.serverHost)
         assertEquals(3128, profile.serverPort)
-        assertEquals("user:secret", profile.uuidOrPassword)
+        assertEquals(credentials, profile.uuidOrPassword)
         assertEquals("front.office.example", profile.dpiTweak.sniHost)
         assertTrue(TunnelRepository.addCustomProfile(profile))
         assertNull("Importing must not implicitly select a profile", TunnelRepository.selectedProfile.value)
@@ -69,11 +85,11 @@ class ProfileConfigurationTest {
 
     @Test
     fun importsUseRealEndpointAndRejectDefaultSubstitution() {
-        val httpUri = TunnelRepository.importConfigFromString("http://user:pass@proxy.example:1234#Imported")
+        val httpUri = TunnelRepository.importConfigFromString("http://proxy.example:1234#Imported")
         assertNotNullProfile(httpUri)
         assertEquals("proxy.example", httpUri?.serverHost)
         assertEquals(1234, httpUri?.serverPort)
-        assertEquals("user:pass", httpUri?.uuidOrPassword)
+        assertEquals("", httpUri?.uuidOrPassword)
         assertEquals("", httpUri?.dpiTweak?.sniHost)
         assertNull(
             TunnelRepository.importConfigFromString(

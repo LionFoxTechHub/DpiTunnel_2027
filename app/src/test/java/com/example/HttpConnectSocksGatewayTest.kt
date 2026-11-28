@@ -315,6 +315,10 @@ class HttpConnectSocksGatewayTest {
     @Test
     fun verifiesProxyAuthenticationHeaderAndDomainFronting() {
         val mockProxy = ServerSocket(0)
+        val username = java.util.UUID.randomUUID().toString()
+        val password = java.util.UUID.randomUUID().toString()
+        val authorization = java.util.Base64.getEncoder().withoutPadding()
+            .encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
         val executor = Executors.newSingleThreadExecutor()
         val upstreamDone = executor.submit {
             val upstream = mockProxy.accept()
@@ -322,7 +326,10 @@ class HttpConnectSocksGatewayTest {
                 upstream.soTimeout = 15_000
                 val request = readHeader(upstream)
                 assertTrue("Header must contain CONNECT target", request.startsWith("CONNECT target.org:8443 "))
-                assertTrue("Header must include Proxy-Authorization", request.contains("Proxy-Authorization: Basic dXNlcjpwYXNz"))
+                assertTrue(
+                    "Header must include Proxy-Authorization",
+                    request.contains("Proxy-Authorization: Basic $authorization")
+                )
                 assertTrue("Destination must remain the HTTP Host", request.contains("Host: target.org"))
                 upstream.getOutputStream().write("HTTP/1.1 200 OK\r\n\r\n".toByteArray(Charset.forName("UTF-8")))
                 upstream.getOutputStream().flush()
@@ -337,7 +344,7 @@ class HttpConnectSocksGatewayTest {
             protocol = TunnelProtocol.HTTP,
             serverHost = "127.0.0.1",
             serverPort = mockProxy.localPort,
-            uuidOrPassword = "user:pass",
+            uuidOrPassword = "$username:$password",
             dpiTweak = com.example.model.DpiTweakSettings(sniHost = "bug.domain.com")
         )
         val gateway = HttpConnectSocksGateway(profile, AllowSocketsProtector)

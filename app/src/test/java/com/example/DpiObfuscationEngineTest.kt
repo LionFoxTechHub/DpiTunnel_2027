@@ -31,7 +31,7 @@ class DpiObfuscationEngineTest {
     @Test
     fun testFragmentationPlanCalculation() {
         val plan = DpiObfuscationEngine.calculateFragmentationPlan(
-            sniDomain = "cloudflare.com",
+            sniDomain = "fronting.example",
             mode = TcpFragmentMode.SPLIT_AT_SNI,
             delayMs = 15L
         )
